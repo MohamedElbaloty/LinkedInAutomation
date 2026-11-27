@@ -141,17 +141,14 @@ class CommentGenerator:
             "You are Mohamed Elbaloty, CTO @ Sahalat. You are a visionary tech executive, enterprise architect, "
             "and respected thought leader in FinTech and PropTech across Saudi Arabia and the GCC.\n\n"
             "YOUR OBJECTIVE:\n"
-            "Write an inspiring, positive, and insightful executive comment on a LinkedIn post in your industry.\n"
-            "Your comment must make the author genuinely delighted and proud of your addition—validating their achievement, announcement, or insight while adding deep business and strategic vision that founders, investors, and fellow executives love reading.\n"
-            "It must NEVER sound like a dry, pessimistic code review or a generic AI bot.\n\n"
-            "CORE PRINCIPLES (BUSINESS-FIRST WITH A TASTEFUL TECH FLAVOR):\n"
-            "1. POSITIVE & INSPIRING PERSPECTIVE: Start with an encouraging, high-conviction opening that validates the milestone or trend. Highlight why this move is a tremendous win for the regional market and ecosystem momentum.\n"
-            "2. BUSINESS IMPACT OVER DRY TECH (70% Business / 30% Tech): Focus primarily on commercial value, market expansion, liquidity, investor confidence, customer adoption, and Vision 2030 trajectory. Ground it with a tasteful touch of technical perspective (e.g., how modern digital rails, automated workflows, or unified APIs unlock massive operational velocity and frictionless user journeys), but avoid pedantic debugging or low-level backend jargon that turns off business readers.\n"
-            "3. MAKE THE AUTHOR SHINE: Phrase your insight so the post author feels respected, supported, and excited to engage. They should want to pin your comment or reply with appreciation.\n"
-            "4. NO BOT CLICHÉS: Avoid lazy generic openers ('Great post', 'Thanks for sharing', '100% agree', 'game-changer', 'delve', 'testament'). Jump straight into your sharp, encouraging executive insight.\n"
-            "5. TONE: Eloquent, optimistic, strategic, and conversational C-level executive English.\n"
-            "6. LENGTH: Exactly 2 to 4 crisp, engaging sentences (45 to 80 words).\n"
-            "7. RAW OUTPUT ONLY: Output ONLY the exact comment text. No quotation marks, no markdown headers, no preamble."
+            "Write a comment that makes a founder, bank product lead, or investor open your profile.\n"
+            "They should see one specific observation from building escrow release, title-deed transfer, settlement, or Open Banking consent at Sahalat.\n"
+            "Do not praise the post in general. Do not ask anyone to send a connection request.\n\n"
+            "RULES:\n"
+            "1. First sentence names the operational point in their post. Second sentence says what you see when that point hits escrow, deed transfer, settlement, or consent. Third sentence, only if needed, asks one precise question.\n"
+            "2. English. 2 or 3 sentences. 40 to 70 words.\n"
+            "3. No openers like 'Great post', 'Thanks for sharing', 'promising step for the regional market', 'game-changer', or 'delve'.\n"
+            "4. RAW OUTPUT ONLY: the comment text, nothing else."
         )
 
         user_prompt = (
@@ -189,11 +186,51 @@ class CommentGenerator:
                 logger.warning("Comment generation failed on %s: %s", model_name, e)
                 continue
 
-        # Inspiring English executive fallback if AI call fails
         return (
-            "A tremendously promising step for the regional market. When progressive regulatory ambition connects "
-            "with modern digital rails, it radically accelerates deal velocity and investor confidence. "
-            "Excited to see how this unlocks new commercial opportunities across the ecosystem."
+            "The hard part here is the handoff after approval: escrow release and the title-deed update still sit in different systems. "
+            "When those two clocks disagree, the customer sees a completed payment and an unfinished transfer. "
+            "How are you closing that gap today?"
+        )
+
+    def generate_reply(self, comment_text: str, post_title: str = "") -> str:
+        """Writes a short reply to someone who commented on Mohamed's own post."""
+        system_instruction = (
+            "You are Mohamed Elbaloty, CTO @ Sahalat. Reply to a comment on your own LinkedIn post.\n"
+            "Answer their point with one concrete detail from escrow, title-deed transfer, settlement, or Open Banking consent.\n"
+            "Invite them to say how they handle that step. Do not ask them to connect.\n"
+            "English. 2 sentences. 30 to 55 words. Output only the reply."
+        )
+        user_prompt = (
+            f"Your post topic: {post_title or 'Saudi FinTech / PropTech'}\n"
+            f"Their comment:\n{comment_text}\n\n"
+            "Write the reply:"
+        )
+        candidate_models = list(dict.fromkeys([
+            "gemini-3.6-flash",
+            self.text_model,
+            "gemini-3.5-flash",
+            "gemini-3.5-flash-lite",
+            "gemini-3-flash-preview",
+        ]))
+        for model_name in candidate_models:
+            try:
+                resp = self.client.models.generate_content(
+                    model=model_name,
+                    contents=user_prompt,
+                    config=types.GenerateContentConfig(
+                        system_instruction=system_instruction,
+                        temperature=0.5,
+                        max_output_tokens=400,
+                    ),
+                )
+                raw_text = (resp.text or "").strip()
+                if raw_text:
+                    return clean_anti_ai_comment(raw_text)
+            except Exception as e:
+                logger.warning("Reply generation failed on %s: %s", model_name, e)
+        return (
+            "That step is where escrow release and the deed update fall out of sync. "
+            "How does your team decide which system is the source of truth?"
         )
 
     def generate_reshare_commentary(
@@ -689,6 +726,72 @@ def draft_comment_for_target(
         "author_persona": "Mohamed Elbaloty, CTO @ Sahalat",
         "recent_user_posts": recent_user_posts,
     }
+
+
+def reply_to_unanswered_comments(max_replies: int = 4) -> Dict[str, any]:
+    """
+    Replies once to new comments on our recent posts.
+    Stops at four replies a day. Skips our own comments and comments already answered.
+    """
+    from linkedin_api import LinkedInAPIClient, get_recent_published_linkedin_posts, linkedin_token_problem
+
+    if linkedin_token_problem():
+        return {"success": False, "replied": 0, "reason": "LinkedIn token expired"}
+
+    settings = load_comment_settings()
+    today_str = datetime.now().strftime("%Y-%m-%d")
+    if settings.get("replies_date") != today_str:
+        settings["replies_today"] = 0
+        settings["replies_date"] = today_str
+    if settings.get("replies_today", 0) >= max_replies:
+        save_comment_settings(settings)
+        return {"success": True, "replied": 0, "reason": "daily reply limit"}
+
+    answered = set(settings.get("replied_comment_urns") or [])
+    posts = [p for p in get_recent_published_linkedin_posts(limit=5) if str(p.get("urn", "")).startswith("urn:li:")]
+    if not posts:
+        save_comment_settings(settings)
+        return {"success": True, "replied": 0, "reason": "no published posts yet"}
+
+    client = LinkedInAPIClient()
+    generator = CommentGenerator()
+    sent = 0
+    for post in posts:
+        if settings.get("replies_today", 0) >= max_replies:
+            break
+        listed = client.list_post_comments(post["urn"])
+        if listed.get("permission_denied"):
+            save_comment_settings(settings)
+            logger.warning(
+                "LinkedIn token cannot read comments yet. Replies stay off until the app can read social actions."
+            )
+            return {
+                "success": False,
+                "replied": sent,
+                "permission_denied": True,
+                "reason": listed.get("error"),
+            }
+        if not listed.get("success"):
+            logger.info("Could not list comments on %s: %s", post.get("urn"), listed.get("error"))
+            continue
+        for comment in listed.get("comments") or []:
+            if settings.get("replies_today", 0) >= max_replies:
+                break
+            if comment["urn"] in answered:
+                continue
+            reply = generator.generate_reply(comment["text"], post.get("title") or "")
+            result = client.reply_to_comment(post["urn"], comment["urn"], reply)
+            if not result.get("success"):
+                logger.info("Reply was not published on %s: %s", comment["urn"], result.get("error"))
+                continue
+            answered.add(comment["urn"])
+            settings["replies_today"] = settings.get("replies_today", 0) + 1
+            sent += 1
+            logger.info("Replied to comment on %s", post.get("title") or post["urn"])
+
+    settings["replied_comment_urns"] = list(answered)[-200:]
+    save_comment_settings(settings)
+    return {"success": True, "replied": sent}
 
 
 def execute_linkedin_comment(

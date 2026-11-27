@@ -1045,10 +1045,10 @@ function addTimeSlot() {
 }
 
 function applyGrowthStrategy() {
-    activeScheduleTimes = ['08:45', '13:15', '18:45'];
+    activeScheduleTimes = ['13:15'];
     renderTimeChips();
     saveScheduleToServer();
-    showToast('تم تطبيق استراتيجية النمو الثلاثية (08:45 • 13:15 • 18:45)', 'success', 3000);
+    showToast('تم ضبط منشور واحد يومياً الساعة 13:15', 'success', 3000);
 }
 
 function renderTimeChips() {

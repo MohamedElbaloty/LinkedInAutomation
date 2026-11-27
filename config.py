@@ -37,8 +37,8 @@ WEB_PORT: int = int(os.getenv("PORT", "8000"))
 APP_SECRET_KEY: str = os.getenv("APP_SECRET_KEY", "linkedin-ai-growth-secure-secret-key")
 
 # Strategic Organic Growth Schedule Times (HH:MM format, 24h)
-DEFAULT_SCHEDULE_TIMES: List[str] = ["08:45", "13:15", "18:45"]
-_times_raw = os.getenv("SCHEDULE_TIMES", "08:45,13:15,18:45")
+DEFAULT_SCHEDULE_TIMES: List[str] = ["13:15"]
+_times_raw = os.getenv("SCHEDULE_TIMES", "13:15")
 SCHEDULE_TIMES: List[str] = [t.strip() for t in _times_raw.split(",") if ":" in t.strip()] or DEFAULT_SCHEDULE_TIMES
 
 # Database & File Storage

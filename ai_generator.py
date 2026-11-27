@@ -28,15 +28,12 @@ class GenerationResult(BaseModel):
     )
     linkedin_post: str = Field(
         description=(
-            "A comprehensive, authoritative, and deeply detailed LinkedIn post in professional Arabic blended naturally with English technical terms. "
-            "Must be exhaustive and educational (between 1,500 and 2,500 characters) containing complete depth: "
-            "1. Bold curiosity-igniting opening hook. "
-            "2. Complete strategic context & regional relevance to Saudi Arabia, the GCC, or global tech landscape. "
-            "3. Deep architectural / financial / engineering breakdown with 4 to 5 structured bullet points analyzing concrete mechanics under the hood (APIs, regulations like SAMA/CMA/REGA, open banking, property valuation AI, benchmarks, latency, unit economics). "
-            "4. Practical engineering and business impact for software teams, fintech/proptech founders, and investors in the region. "
-            "5. Strategic debate question for tech & business leaders in the comments. "
-            "6. Source attribution line: '📌 المصدر: [Source Name] | [Article Title]'. "
-            "7. Contextual hashtags for Saudi Arabia, GCC, FinTech, PropTech, and Tech."
+            "A short operator post in professional Arabic with a few English terms, 700 to 1100 characters, 8 to 12 lines. "
+            "Written as Mohamed Elbaloty, CTO at Sahalat, who builds escrow release, title-deed transfer, settlement, and Open Banking consent in Saudi Arabia. "
+            "The news is only the occasion. The post is his opinion from that work. "
+            "End with one question only a founder, bank product lead, or investor in this market can answer. "
+            "Never ask people to send a connection request. "
+            "Close with a source line and 3 hashtags."
         )
     )
     telegram_caption: str = Field(
@@ -115,7 +112,7 @@ class AIGenerator:
             "You will be given a breaking news article covering AI, FinTech, PropTech, or GCC/Saudi tech transformation. "
             "You must read it critically, grasp the underlying engineering, financial, and strategic significance, "
             "and produce:\n"
-            "1. 'linkedin_post': An authoritative, viral, and deeply detailed LinkedIn post (1,500 to 2,500 characters) in clear, modern Arabic blended naturally with standard English technical/business terminology. Do NOT write a superficial summary! Provide deep architectural analysis, regulatory/market context, and actionable takeaways.\n"
+            "1. 'linkedin_post': A short operator post (700 to 1100 characters, 8 to 12 lines) in clear modern Arabic with a few English terms. The news is the occasion. The opinion comes from building escrow, title-deed transfer, settlement, and Open Banking consent at Sahalat. No bullet essay. No request to connect.\n"
             "2. 'telegram_caption': A punchy, condensed version of the post (strictly under 950 characters) suitable as a single Telegram photo caption.\n"
             "3. 'card_headline': A bold, crisp Arabic headline for the visual news card (max 8-10 words).\n"
             "4. 'card_sub_headline': A secondary line for the card headline (e.g. key investor, partner, or strategic outcome in Arabic).\n"
@@ -134,17 +131,13 @@ class AIGenerator:
             "- NEVER output literal '\\n' or '/n' text strings. Use true natural newlines.\n"
             "- EVERY NUMBERED POINT (e.g. 1-, 2-, 3- or 1️⃣, 2️⃣, 3️⃣) and bullet point MUST start on a brand new line preceded by an empty blank line (\\n\\n). NEVER merge numbered points into a continuous run-on sentence.\n"
             "- Paragraph Spacing: Separate all main sections and paragraphs with an empty blank line (\\n\\n) for maximum readability on mobile devices.\n\n"
-            "LINKEDIN POST ARCHITECTURE (ARABIC WITH ENGLISH TERMS, 1500-2500 CHARACTERS):\n"
-            "- 🚀 The Hook: A bold, curiosity-igniting opening statement that cuts through hype. State what just fundamentally changed in AI, FinTech, or PropTech.\n\n"
-            "- 🌍 Strategic Context & Regional Alignment: Connect the news to the broader landscape—especially how it impacts the Saudi market (Vision 2030, SAMA sandbox, CMA, REGA / الهيئة العامة للعقار) and the GCC digital economy.\n\n"
-            "- 🔬 Architectural & Operational Breakdown: 4 to 5 structured, high-value bullet points analyzing the mechanics under the hood "
-            "(e.g., open banking APIs, digital escrow, property valuation AI, tokenization & fractional ownership, test-time compute, inference latency, credit scoring models, payments orchestration). Each point on its own separate line with double enter.\n\n"
-            "- 💼 Engineering & Business Implications: What this means practically for software teams, product leaders, and fintech/proptech founders building in Saudi Arabia and the Gulf.\n\n"
-            "- 💬 Provocative Discussion Question (CTA): A strategic technical or business trade-off question directed at tech leaders, founders, and investors to drive high-caliber debate in the comments.\n\n"
-            "- 📌 Source Attribution: Clearly state the news source at the end:\n"
-            "  '📌 المصدر: [اسم المصدر - Source Name] | [عنوان الخبر المرجعي]'\n\n"
-            "- 🏷️ Hashtags: Include targeted hashtags for Saudi, GCC, FinTech, and PropTech:\n"
-            "  #فنتك #بروب_تك #التقنية_العقارية #التقنية_المالية #السعودية #رؤية_السعودية_2030 #Fintech #Proptech #SaudiTech #GCC #AI #SoftwareEngineering\n"
+            "LINKEDIN POST ARCHITECTURE (ARABIC, 700-1100 CHARACTERS, 8-12 LINES):\n"
+            "- Line 1: one concrete observation from the news, tied to escrow, title-deed transfer, settlement, or Open Banking consent.\n"
+            "- Next lines: what that means for a founder or a bank product team in Saudi Arabia. First person, as someone who builds this at Sahalat. No numbered essay and no 4-bullet architecture dump.\n"
+            "- Last line before the source: one question only an operator in this market can answer.\n"
+            "- Never write 'ابعتلي كونكت', 'أرسل طلب تواصل', or any invitation to connect.\n"
+            "- 📌 المصدر: [Source Name] | [Article Title]\n"
+            "- Exactly 3 hashtags chosen from #فنتك #بروب_تك #السعودية #Fintech #Proptech #OpenBanking\n"
         )
 
         user_content = (

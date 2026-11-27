@@ -896,6 +896,70 @@ class LinkedInAPIClient:
             "method": "official_api",
         }
 
+    def list_post_comments(self, post_urn: str, count: int = 20) -> Dict[str, any]:
+        """Reads comments on one of our posts. Returns permission_denied when the token cannot read them."""
+        self._ensure_token_not_blocked()
+        if not self.person_urn:
+            self.fetch_my_profile_urn()
+
+        encoded_urn = urllib.parse.quote(post_urn, safe="")
+        url = f"{LINKEDIN_API_BASE}/rest/socialActions/{encoded_urn}/comments?count={count}"
+        resp = self._request_with_version_retry("GET", url, timeout=20)
+        if resp.status_code == 403:
+            return {
+                "success": False,
+                "permission_denied": True,
+                "comments": [],
+                "error": "LinkedIn did not allow reading comments with the current token.",
+            }
+        if resp.status_code != 200:
+            return {
+                "success": False,
+                "permission_denied": False,
+                "comments": [],
+                "error": f"HTTP {resp.status_code}",
+            }
+
+        comments = []
+        for element in (resp.json() or {}).get("elements") or []:
+            actor = element.get("actor") or ""
+            if isinstance(actor, dict):
+                actor = actor.get("actor") or ""
+            message = element.get("message") or {}
+            text = message.get("text") if isinstance(message, dict) else ""
+            comment_urn = element.get("commentUrn") or element.get("$URN") or element.get("urn") or ""
+            if not comment_urn or not text or actor == self.person_urn:
+                continue
+            if len(text.strip()) < 12:
+                continue
+            comments.append({"urn": comment_urn, "actor": actor, "text": text.strip()})
+        return {"success": True, "permission_denied": False, "comments": comments}
+
+    def reply_to_comment(self, post_urn: str, comment_urn: str, reply_text: str) -> Dict[str, any]:
+        """Publishes one reply under a comment on our own post."""
+        self._ensure_token_not_blocked()
+        if not self.person_urn:
+            self.fetch_my_profile_urn()
+
+        encoded_urn = urllib.parse.quote(post_urn, safe="")
+        url = f"{LINKEDIN_API_BASE}/rest/socialActions/{encoded_urn}/comments"
+        payload = {
+            "actor": self.person_urn,
+            "object": post_urn,
+            "parentComment": comment_urn,
+            "message": {"text": escape_linkedin_commentary(reply_text)},
+        }
+        resp = self._request_with_version_retry("POST", url, json=payload, timeout=25)
+        if resp.status_code not in (200, 201):
+            return {
+                "success": False,
+                "error": f"HTTP {resp.status_code}",
+            }
+        return {
+            "success": True,
+            "comment_urn": resp.headers.get("x-restli-id") or resp.headers.get("x-linkedin-id") or "",
+        }
+
 
 def publish_article_to_linkedin_safe(
     post_text: str,

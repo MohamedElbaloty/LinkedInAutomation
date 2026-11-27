@@ -431,7 +431,7 @@ async def api_get_stats():
         "max_daily_comments": comment_settings.get("max_daily_comments", 4),
         "is_linkedin_connected": is_linkedin_connected,
         "scheduler_enabled": settings.get("enabled", True),
-        "next_run": next_run_time or "08:45",
+        "next_run": next_run_time or "13:15",
         "last_run": settings.get("last_run"),
     }
 

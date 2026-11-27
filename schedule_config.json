@@ -1,11 +1,9 @@
 {
   "enabled": true,
   "times": [
-    "08:45",
-    "13:15",
-    "18:45"
+    "13:15"
   ],
-  "strategy": "Tech Organic Growth (3 Daily Windows)",
+  "strategy": "Inbound Connect (1 daily operator post)",
   "last_run": null,
   "next_run": null
 }

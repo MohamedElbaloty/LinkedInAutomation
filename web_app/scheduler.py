@@ -1,6 +1,6 @@
 """
 Persistent Background Scheduler Service for Cloud and Local Automation.
-Manages strategic LinkedIn organic growth posting windows (08:45, 13:15, 18:45).
+Manages one daily operator post (13:15) plus replies to comments on that post.
 """
 
 import asyncio
@@ -33,14 +33,28 @@ def load_schedule_settings() -> Dict[str, any]:
     if SCHEDULE_CONFIG_FILE.exists():
         try:
             with open(SCHEDULE_CONFIG_FILE, "r", encoding="utf-8") as f:
-                return json.load(f)
+                data = json.load(f)
         except Exception as e:
             logger.warning("Error reading %s: %s", SCHEDULE_CONFIG_FILE, e)
+            return _default_schedule_settings()
+        if (
+            data.get("strategy") == "Tech Organic Growth (3 Daily Windows)"
+            and data.get("times") == ["08:45", "13:15", "18:45"]
+        ):
+            data["times"] = list(DEFAULT_SCHEDULE_TIMES)
+            data["strategy"] = "Inbound Connect (1 daily operator post)"
+            save_schedule_settings(data)
+        return data
 
+    return _default_schedule_settings()
+
+
+def _default_schedule_settings() -> Dict[str, any]:
+    """Builds and persists the single daily inbound-connect posting window."""
     default_settings = {
         "enabled": True,
         "times": SCHEDULE_TIMES or DEFAULT_SCHEDULE_TIMES,
-        "strategy": "Tech Organic Growth (3 Daily Windows)",
+        "strategy": "Inbound Connect (1 daily operator post)",
         "last_run": None,
         "next_run": None,
     }
@@ -306,6 +320,15 @@ class GrowthSchedulerService:
         except Exception as c_err:
             logger.debug("Comment job registration skipped: %s", c_err)
 
+        self.scheduler.add_job(
+            self.execute_reply_job,
+            trigger=CronTrigger(hour="10,16,21", minute=15, timezone=TIMEZONE_STR),
+            id="inbound_reply_job",
+            replace_existing=True,
+            name=f"Reply to comments on own LinkedIn posts ({TIMEZONE_STR})",
+        )
+        logger.info("Registered inbound reply job at 10:15, 16:15, 21:15 (%s)", TIMEZONE_STR)
+
     def update_times(self, new_times: List[str], enabled: bool = True) -> Dict[str, any]:
         """Updates schedule times and rebuilds cron jobs."""
         cleaned_times = []
@@ -559,6 +582,18 @@ class GrowthSchedulerService:
             return res
         except Exception as e:
             logger.error("Error executing autonomous comment cycle: %s", e)
+            return {"success": False, "error": str(e)}
+
+    async def execute_reply_job(self) -> Dict[str, any]:
+        """Replies once to new comments on our own recent posts."""
+        try:
+            from comment_engine import reply_to_unanswered_comments
+            loop = asyncio.get_running_loop()
+            res = await loop.run_in_executor(None, reply_to_unanswered_comments)
+            logger.info("Inbound reply cycle: %s", res)
+            return res
+        except Exception as e:
+            logger.error("Error replying to LinkedIn comments: %s", e)
             return {"success": False, "error": str(e)}
 
 

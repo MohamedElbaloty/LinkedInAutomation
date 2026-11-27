@@ -51,6 +51,9 @@ scratch/
 news_history.db
 news_history.db-journal
 
+# Runtime LinkedIn token health (no secrets; fingerprint only)
+linkedin_token_state.json
+
 # IDE & OS
 .vscode/
 .idea/

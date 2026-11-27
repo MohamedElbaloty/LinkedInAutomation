@@ -1,69 +1,834 @@
 /**
- * LinkedIn AI Growth Hub - Client Interaction Controller
+ * LinkedIn AI Growth Studio & Live Commenter - Client Controller v3.0
+ * Provides tabbed navigation, live direct commenting (manual & AI),
+ * sector radar intelligence, and schedule/token management.
  */
 
-// Active state
+// Global State
 let activeScheduleTimes = [];
 let isPublishing = false;
+let currentTargetPost = null;
+let currentCommentMethod = 'manual'; // 'manual' or 'ai'
+let allRadarTopics = [];
+let activeSectorFilter = 'all';
+let userRecentPosts = [];
 
 document.addEventListener('DOMContentLoaded', () => {
+    initMainTabs();
     initScheduleChips();
     pollSystemStatus();
-    checkLatestPublishedUserPost();
-    loadTrendingTodayTopics();
-    // Poll status every 12 seconds
-    setInterval(pollSystemStatus, 12000);
-    // Periodically refresh trending topics every 8 minutes
-    setInterval(() => loadTrendingTodayTopics(true), 8 * 60 * 1000);
+    pollDashboardStats();
+    loadRealLinkedInPosts();
+    loadSectorRadarTopics();
+
+    // Regular polling: status every 15s, stats every 30s
+    setInterval(pollSystemStatus, 15000);
+    setInterval(pollDashboardStats, 30000);
 });
 
-function initScheduleChips() {
-    const chips = document.querySelectorAll('.time-chip');
-    activeScheduleTimes = Array.from(chips).map(c => c.getAttribute('data-time')).filter(Boolean);
+/* ==========================================================================
+   1. Tab Navigation System
+   ========================================================================== */
+function initMainTabs() {
+    const savedTab = localStorage.getItem('activeMainTab') || 'tab-overview';
+    switchMainTab(savedTab, false);
 }
 
-// 1. Live System Status Polling
+function switchMainTab(tabId, save = true) {
+    const validTabs = ['tab-overview', 'tab-comment', 'tab-radar', 'tab-settings'];
+    if (!validTabs.includes(tabId)) tabId = 'tab-overview';
+
+    // Update buttons
+    document.querySelectorAll('.main-tab-btn').forEach(btn => {
+        btn.classList.remove('active');
+    });
+    const activeBtn = document.getElementById(`btn-${tabId}`);
+    if (activeBtn) activeBtn.classList.add('active');
+
+    // Update panes
+    document.querySelectorAll('.tab-pane').forEach(pane => {
+        pane.classList.remove('active');
+    });
+    const activePane = document.getElementById(tabId);
+    if (activePane) activePane.classList.add('active');
+
+    if (save) {
+        localStorage.setItem('activeMainTab', tabId);
+    }
+}
+
+/* ==========================================================================
+   2. System Health & Dashboard KPIs Polling
+   ========================================================================== */
+async function pollDashboardStats() {
+    try {
+        const resp = await fetch('/api/stats');
+        const data = await resp.json();
+
+        // Update KPIs
+        const totalElem = document.getElementById('kpi-total-posted');
+        if (totalElem) totalElem.textContent = data.total_posted !== undefined ? data.total_posted : '--';
+
+        const commentsElem = document.getElementById('kpi-comments-today');
+        if (commentsElem) {
+            commentsElem.textContent = `${data.comments_today || 0} / ${data.max_daily_comments || 4}`;
+        }
+
+        const nextSlotElem = document.getElementById('kpi-next-slot');
+        if (nextSlotElem) {
+            nextSlotElem.textContent = data.next_run ? data.next_run : 'مجدول';
+        }
+    } catch (e) {
+        console.debug('Stats poll skipped:', e);
+    }
+}
+
 async function pollSystemStatus() {
     if (isPublishing) return;
     try {
         const resp = await fetch('/api/status');
         const data = await resp.json();
 
-        // Update Next Run
+        // Update next/last displays in settings tab
         const nextDisplay = document.getElementById('next-run-display');
         if (nextDisplay) {
-            nextDisplay.textContent = data.next_run ? data.next_run : 'مجدول حسب الأوقات المحددة';
+            nextDisplay.textContent = data.next_run ? data.next_run : 'حسب أوقات الجدولة';
         }
 
-        // Update Last Run
         const lastDisplay = document.getElementById('last-run-display');
         if (lastDisplay && data.last_run) {
             lastDisplay.textContent = data.last_run;
         }
 
-        // Update Toggle
+        // Update scheduler toggle
         const toggle = document.getElementById('scheduler-toggle');
         if (toggle && toggle.checked !== data.scheduler_enabled) {
             toggle.checked = data.scheduler_enabled;
         }
 
-        // Update LinkedIn Connection Badge
+        // Update LinkedIn status badge in header
         const lkBadge = document.getElementById('linkedin-status-badge');
-        if (lkBadge) {
-            if (data.linkedin_connected) {
+        const lkLabel = document.getElementById('linkedin-status-label');
+        if (lkBadge && lkLabel) {
+            if (data.linkedin_token_expired) {
+                lkBadge.className = 'status-badge badge-danger';
+                lkLabel.textContent = 'LinkedIn: التوكن منتهي — حدّثه من الإعدادات';
+            } else if (data.linkedin_connected) {
                 lkBadge.className = 'status-badge badge-success';
-                lkBadge.querySelector('.badge-label').textContent = 'LinkedIn API: متصل وآمن';
+                lkLabel.textContent = 'LinkedIn API: متصل وآمن 🟢';
             } else {
                 lkBadge.className = 'status-badge badge-warning';
-                lkBadge.querySelector('.badge-label').textContent = 'LinkedIn: يتطلب الربط';
+                lkLabel.textContent = 'LinkedIn: يتطلب إدخال الـ Token ⚠️';
             }
         }
+
+        const expiredNote = document.getElementById('linkedin-token-expired-note');
+        if (expiredNote) {
+            expiredNote.style.display = data.linkedin_token_expired ? 'block' : 'none';
+        }
     } catch (e) {
-        console.warn('Status poll failed:', e);
+        console.debug('Status poll skipped:', e);
     }
 }
 
-// 2. Publish Now Button Handler (Live Test)
+/* ==========================================================================
+   3. Live LinkedIn Commenter Studio (Manual & AI)
+   ========================================================================== */
+
+function switchCommentSourceMode(mode) {
+    document.querySelectorAll('.source-chip').forEach(c => c.classList.remove('active'));
+    const activeChip = document.getElementById(`chip-src-${mode}`);
+    if (activeChip) activeChip.classList.add('active');
+
+    const inputRow = document.getElementById('target-input-row');
+    const quickList = document.getElementById('user-posts-quick-list');
+
+    if (mode === 'my-posts') {
+        if (inputRow) inputRow.style.display = 'none';
+        if (quickList) quickList.style.display = 'block';
+        loadRealLinkedInPosts();
+    } else if (mode === 'radar') {
+        switchMainTab('tab-radar');
+        showToast('اختر أي موضوع من رادار القطاعات وسيتم تحميله فوراً في محرر التعليق', 'info', 4000);
+    } else {
+        if (inputRow) inputRow.style.display = 'flex';
+        if (quickList) quickList.style.display = 'none';
+    }
+}
+
+async function pasteFromClipboard() {
+    try {
+        const text = await navigator.clipboard.readText();
+        const input = document.getElementById('target-post-url-input');
+        if (input && text) {
+            input.value = text.trim();
+            onTargetUrlChanged();
+            showToast('تم لصق الرابط بنجاح!', 'success', 2000);
+        }
+    } catch (err) {
+        showToast('يرجى لصق الرابط يدوياً (Ctrl+V)', 'warning', 2500);
+    }
+}
+
+function onTargetUrlChanged() {
+    const input = document.getElementById('target-post-url-input');
+    const val = input ? input.value.trim() : '';
+
+    if (!val) {
+        hideVerifiedCard();
+        currentTargetPost = null;
+        return;
+    }
+
+    // Try extracting URN
+    const urn = extractLinkedInUrn(val);
+    const isLinkedIn = Boolean(urn || val.includes('linkedin.com') || val.startsWith('urn:li:'));
+
+    currentTargetPost = {
+        title: isLinkedIn ? 'منشور مستهدف على LinkedIn' : val.split('\n')[0].slice(0, 80),
+        url: val,
+        urn: urn,
+        is_linkedin_post: isLinkedIn,
+        direct_linkedin_url: urn ? `https://www.linkedin.com/feed/update/${urn}` : (val.startsWith('http') ? val : `https://www.linkedin.com/feed/`),
+    };
+
+    renderVerifiedPostCard(currentTargetPost);
+}
+
+function extractLinkedInUrn(text) {
+    if (!text) return '';
+    try {
+        const unquoted = decodeURIComponent(text);
+        const m1 = unquoted.match(/(urn:li:(?:activity|share|ugcPost):\d+)/);
+        if (m1) return m1[1];
+        const m2 = unquoted.match(/activity[-:]([0-9]{15,25})/);
+        if (m2) return `urn:li:activity:${m2[1]}`;
+        const m3 = unquoted.match(/ugcPost[-:]([0-9]{15,25})/);
+        if (m3) return `urn:li:ugcPost:${m3[1]}`;
+        const m4 = unquoted.match(/\/update\/([0-9]{15,25})/);
+        if (m4) return `urn:li:activity:${m4[1]}`;
+        if (/^\d{15,25}$/.test(unquoted.trim())) {
+            return `urn:li:activity:${unquoted.trim()}`;
+        }
+    } catch (e) {
+        // silent
+    }
+    return '';
+}
+
+function renderVerifiedPostCard(post) {
+    const card = document.getElementById('verified-post-card');
+    const icon = document.getElementById('verified-icon');
+    const typeLabel = document.getElementById('verified-type-label');
+    const titleElem = document.getElementById('verified-post-title');
+    const urnElem = document.getElementById('verified-post-urn');
+
+    const btnLk = document.getElementById('btn-open-direct-linkedin');
+    const btnSource = document.getElementById('btn-open-article-source');
+    const btnSearch = document.getElementById('btn-open-topic-search');
+
+    if (!card) return;
+
+    if (post.is_linkedin_post) {
+        if (icon) icon.textContent = '✅';
+        if (typeLabel) typeLabel.textContent = 'منشور رسمي وموثق على LinkedIn';
+        if (titleElem) titleElem.textContent = post.title || 'منشور مستهدف على LinkedIn';
+        if (urnElem) {
+            urnElem.textContent = post.urn || 'رابط LinkedIn صالح';
+            urnElem.style.display = 'inline-block';
+        }
+
+        if (btnLk) {
+            btnLk.href = post.direct_linkedin_url || post.url;
+            btnLk.style.display = 'inline-flex';
+            btnLk.innerHTML = '<span>🔗 فتح هذا المنشور مباشرة على LinkedIn ↗️</span>';
+        }
+        if (btnSource) btnSource.style.display = 'none';
+        if (btnSearch) btnSearch.style.display = 'none';
+    } else {
+        if (icon) icon.textContent = '📰';
+        if (typeLabel) typeLabel.textContent = 'موضوع قطاعي (أخبار اليوم)';
+        if (titleElem) titleElem.textContent = post.title || post.clean_title || 'موضوع تقني';
+        if (urnElem) {
+            urnElem.textContent = post.sector || 'قطاع تقني';
+            urnElem.style.display = 'inline-block';
+        }
+
+        if (btnLk) btnLk.style.display = 'none';
+
+        if (btnSource) {
+            if (post.source_url) {
+                btnSource.href = post.source_url;
+                btnSource.style.display = 'inline-flex';
+            } else {
+                btnSource.style.display = 'none';
+            }
+        }
+
+        if (btnSearch) {
+            if (post.linkedin_search_url) {
+                btnSearch.href = post.linkedin_search_url;
+                btnSearch.style.display = 'inline-flex';
+                btnSearch.innerHTML = `<span>🔍 بحث منشورات (${escapeHtml(post.search_keyword || 'هذا الخبر')}) على LinkedIn ↗️</span>`;
+            } else {
+                btnSearch.style.display = 'none';
+            }
+        }
+    }
+
+    card.style.display = 'block';
+}
+
+function hideVerifiedCard() {
+    const card = document.getElementById('verified-post-card');
+    if (card) card.style.display = 'none';
+}
+
+/* User's Recently Published Posts for 1-Click Testing */
+async function loadRealLinkedInPosts() {
+    const container = document.getElementById('user-posts-chips-grid');
+    if (!container) return;
+
+    try {
+        const res = await fetch('/api/comment/real-posts');
+        const data = await res.json();
+
+        if (data.success && data.posts && data.posts.length > 0) {
+            userRecentPosts = data.posts;
+            const realCount = data.posts.filter(p => !p.is_history_record).length;
+            const badge = document.getElementById('tab-badge-posts-count');
+            if (badge) badge.textContent = `${data.posts.length} منشورات`;
+
+            container.innerHTML = data.posts.map((p, idx) => {
+                const isReal = !p.is_history_record && p.urn && !p.urn.includes('history_');
+                return `
+                <div class="user-post-item-chip ${isReal ? 'chip-real' : 'chip-history'}" onclick="selectUserPostIndex(${idx})" title="${isReal ? 'انقر للتعليق الفوري على هذا المنشور' : 'انقر لفتح هذا المنشور على LinkedIn ونسخ رابطه'}">
+                    <div class="chip-post-info">
+                        <span class="chip-post-title">${isReal ? '✅' : '📋'} ${escapeHtml(p.title)}</span>
+                        <span class="chip-post-timestamp">${p.timestamp || ''}</span>
+                    </div>
+                    <span class="chip-post-badge ${isReal ? '' : 'badge-history'}">${isReal ? '💬 تعليق فوري' : '🔗 انسخ رابطه'}</span>
+                </div>`;
+            }).join('');
+
+            if (realCount === 0 && data.posts.length > 0) {
+                container.innerHTML += `<div class="history-guide-box">
+                    <span class="guide-icon">ℹ️</span>
+                    <div>
+                        <strong>للتعليق على منشوراتك:</strong> افتح LinkedIn وانسخ رابط المنشور، ثم الصقه في خانة الـ URL أعلاه.
+                    </div>
+                </div>`;
+            }
+        } else {
+            container.innerHTML = '<div class="empty-state">لا توجد منشورات مسجلة بعد. يمكنك لصق رابط أي منشور في الخانة أعلاه!</div>';
+        }
+    } catch (e) {
+        console.warn('Failed to load real posts:', e);
+        container.innerHTML = '<div class="empty-state">تعذر تحميل المنشورات السابقة.</div>';
+    }
+}
+
+function selectUserPostIndex(idx) {
+    const post = userRecentPosts[idx];
+    if (!post) return;
+
+    document.querySelectorAll('.user-post-item-chip').forEach((c, i) => {
+        if (i === idx) c.classList.add('selected');
+        else c.classList.remove('selected');
+    });
+
+    const isRealPost = !post.is_history_record && post.urn && !post.urn.includes('history_');
+
+    if (!isRealPost) {
+        // This is a history DB record without a real URN - guide user to open LinkedIn and copy URL
+        const linkedinSearchUrl = `https://www.linkedin.com/in/me/recent-activity/all/`;
+        showToast('هذا المنشور من السجل التاريخي - افتح LinkedIn وانسخ رابط المنشور ثم الصقه في خانة URL', 'warning', 5000);
+        window.open(linkedinSearchUrl, '_blank');
+        return;
+    }
+
+    const input = document.getElementById('target-post-url-input');
+    const inputRow = document.getElementById('target-input-row');
+    const quickList = document.getElementById('user-posts-quick-list');
+
+    // Switch view back to input mode displaying selected post
+    if (inputRow) inputRow.style.display = 'flex';
+    if (quickList) quickList.style.display = 'none';
+
+    document.querySelectorAll('.source-chip').forEach(c => c.classList.remove('active'));
+    const chipUrl = document.getElementById('chip-src-url');
+    if (chipUrl) chipUrl.classList.add('active');
+
+    const cleanUrl = post.url || (post.urn ? `https://www.linkedin.com/feed/update/${post.urn}` : '');
+    if (input) input.value = cleanUrl;
+
+    currentTargetPost = {
+        title: post.title,
+        url: cleanUrl,
+        urn: post.urn,
+        is_linkedin_post: true,
+        direct_linkedin_url: cleanUrl,
+    };
+
+    renderVerifiedPostCard(currentTargetPost);
+    showToast(`✅ تم تحميل المنشور: "${post.title.slice(0, 45)}..." - جاهز للتعليق المباشر!`, 'success', 3000);
+}
+
+/* Comment Method Switcher: Manual vs AI */
+function switchComposerMethod(method) {
+    currentCommentMethod = method;
+    const optManual = document.getElementById('opt-method-manual');
+    const optAi = document.getElementById('opt-method-ai');
+    const aiRow = document.getElementById('ai-trigger-row');
+    const label = document.getElementById('editor-field-label');
+    const langBadge = document.getElementById('editor-lang-badge');
+
+    if (method === 'ai') {
+        if (optManual) optManual.classList.remove('active');
+        if (optAi) optAi.classList.add('active');
+        if (aiRow) aiRow.style.display = 'flex';
+        if (label) label.textContent = '🤖 نص التعليق التنفيذي المولّد بالذكاء الاصطناعي (CTO Persona):';
+        if (langBadge) {
+            langBadge.textContent = '🇬🇧 صياغة إنجليزية تنفيذية معتمدة';
+            langBadge.className = 'badge-pill pill-purple';
+        }
+        // If textarea is currently empty, auto-generate
+        const textarea = document.getElementById('comment-body-textarea');
+        if (textarea && !textarea.value.trim()) {
+            generateAiCommentDraft();
+        }
+    } else {
+        if (optAi) optAi.classList.remove('active');
+        if (optManual) optManual.classList.add('active');
+        if (aiRow) aiRow.style.display = 'none';
+        if (label) label.textContent = '✍️ نص تعليقك المخصص (Manual):';
+        if (langBadge) {
+            langBadge.textContent = '🌐 حرية الكتابة بالعربية أو الإنجليزية';
+            langBadge.className = 'badge-pill pill-blue';
+        }
+    }
+}
+
+/* AI Comment Generation */
+async function generateAiCommentDraft() {
+    const loadingBox = document.getElementById('comment-loading-box');
+    const textarea = document.getElementById('comment-body-textarea');
+    const btnGen = document.getElementById('btn-generate-ai-comment');
+
+    if (btnGen) btnGen.disabled = true;
+    if (loadingBox) loadingBox.style.display = 'flex';
+
+    const payload = {
+        target_url: currentTargetPost ? currentTargetPost.url : '',
+        target_title: currentTargetPost ? currentTargetPost.title : '',
+        target_text: currentTargetPost ? currentTargetPost.title : '',
+    };
+
+    try {
+        const resp = await fetch('/api/comment/draft', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(payload)
+        });
+
+        const data = await resp.json();
+        if (loadingBox) loadingBox.style.display = 'none';
+        if (btnGen) btnGen.disabled = false;
+
+        if (data.success && data.comment_text) {
+            if (textarea) {
+                textarea.value = data.comment_text;
+                updateCommentCounters();
+            }
+            showToast('تمت صياغة التعليق التنفيذي بالذكاء الاصطناعي بنجاح!', 'success', 3000);
+        } else {
+            showToast('تعذر توليد الصياغة، يرجى كتابة تعليقك يدوياً.', 'warning', 3500);
+        }
+    } catch (err) {
+        if (loadingBox) loadingBox.style.display = 'none';
+        if (btnGen) btnGen.disabled = false;
+        showToast(`خطأ في توليد التعليق: ${err.message}`, 'error', 4000);
+    }
+}
+
+function updateCommentCounters() {
+    const textarea = document.getElementById('comment-body-textarea');
+    const text = textarea ? textarea.value.trim() : '';
+
+    const words = text ? text.split(/\s+/).filter(Boolean).length : 0;
+    const chars = text.length;
+
+    const wordsElem = document.getElementById('counter-words');
+    const charsElem = document.getElementById('counter-chars');
+
+    if (wordsElem) wordsElem.textContent = words;
+    if (charsElem) charsElem.textContent = chars;
+}
+
+function insertSnippet(snippet) {
+    const textarea = document.getElementById('comment-body-textarea');
+    if (!textarea) return;
+    const val = textarea.value;
+    if (val && !val.endsWith(' ')) {
+        textarea.value += ' ' + snippet;
+    } else {
+        textarea.value += snippet;
+    }
+    textarea.focus();
+    updateCommentCounters();
+}
+
+function clearCommentComposer() {
+    const textarea = document.getElementById('comment-body-textarea');
+    if (textarea) textarea.value = '';
+    const input = document.getElementById('target-post-url-input');
+    if (input) input.value = '';
+    hideVerifiedCard();
+    currentTargetPost = null;
+    updateCommentCounters();
+    const alertBox = document.getElementById('comment-alert-box');
+    if (alertBox) alertBox.style.display = 'none';
+    showToast('تمت إعادة تعيين محرر التعليقات.', 'info', 2000);
+}
+
+/* Execute Publish Comment Live */
+async function executePublishComment() {
+    const textarea = document.getElementById('comment-body-textarea');
+    const alertBox = document.getElementById('comment-alert-box');
+    const btn = document.getElementById('btn-execute-comment');
+
+    const commentText = textarea ? textarea.value.trim() : '';
+    if (!commentText) {
+        showToast('يرجى كتابة نص التعليق أولاً قبل الإرسال!', 'warning', 3000);
+        if (textarea) textarea.focus();
+        return;
+    }
+
+    if (!currentTargetPost || !currentTargetPost.url) {
+        showToast('يرجى تحديد أو لصق رابط المنشور المستهدف على LinkedIn!', 'warning', 3500);
+        return;
+    }
+
+    btn.disabled = true;
+    btn.innerHTML = '<span class="spinner" style="width:16px;height:16px;border-width:2px;"></span> جاري نشر التعليق على LinkedIn...';
+    if (alertBox) alertBox.style.display = 'none';
+
+    try {
+        const resp = await fetch('/api/comment/publish', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+                target_urn: currentTargetPost.urn || currentTargetPost.url,
+                comment_text: commentText,
+                post_title: currentTargetPost.title || ''
+            })
+        });
+
+        const result = await resp.json();
+        btn.disabled = false;
+        btn.innerHTML = '<span class="btn-icon">💬</span><span class="btn-text">علق الآن على المنشور في LinkedIn</span>';
+
+        if (result.success) {
+            const viewUrl = result.public_url || (currentTargetPost.urn ? `https://www.linkedin.com/feed/update/${currentTargetPost.urn}` : 'https://www.linkedin.com/feed/');
+
+            if (alertBox) {
+                alertBox.className = 'comment-alert-box success';
+                alertBox.innerHTML = `
+                    <div style="font-weight: 700; font-size: 15px; margin-bottom: 6px;">🎉 تم نشر تعليقك بنجاح وحياً على LinkedIn!</div>
+                    <div style="font-size: 13px; margin-bottom: 12px; color: #e2e8f0;">
+                        📌 المنشور المستهدف: <strong>${escapeHtml(currentTargetPost.title)}</strong>
+                    </div>
+                    <a href="${viewUrl}" target="_blank" class="btn btn-secondary" style="display: inline-flex; align-items: center; gap: 6px; padding: 8px 18px; font-size: 13px;">
+                        🔗 اضغط هنا لفتح المنشور على LinkedIn ورؤية تعليقك منشوراً الآن ↗️
+                    </a>
+                `;
+                alertBox.style.display = 'block';
+                alertBox.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+            }
+
+            showToast('تم نشر التعليق بنجاح على LinkedIn! 🎉', 'success', 5000);
+            pollDashboardStats();
+            loadCommentSettingsAndHistory();
+        } else {
+            if (alertBox) {
+                alertBox.className = 'comment-alert-box error';
+                alertBox.innerHTML = `
+                    <div style="font-weight: 700; margin-bottom: 4px;">⚠️ تنبيه أثناء النشر:</div>
+                    <div style="font-size: 13px;">${result.error || 'تعذر إرسال التعليق إلى LinkedIn.'}</div>
+                `;
+                alertBox.style.display = 'block';
+            }
+            showToast(result.error || 'تعذر نشر التعليق. تحقق من الـ Access Token أو رابط المنشور.', 'error', 5000);
+        }
+    } catch (err) {
+        btn.disabled = false;
+        btn.innerHTML = '<span class="btn-icon">💬</span><span class="btn-text">علق الآن على المنشور في LinkedIn</span>';
+        if (alertBox) {
+            alertBox.className = 'comment-alert-box error';
+            alertBox.innerHTML = `<div>❌ خطأ في الاتصال: ${err.message}</div>`;
+            alertBox.style.display = 'block';
+        }
+        showToast(`خطأ في الاتصال: ${err.message}`, 'error', 4000);
+    }
+}
+
+async function loadCommentSettingsAndHistory() {
+    try {
+        const resp = await fetch('/api/comment/settings');
+        const data = await resp.json();
+
+        // Update toggle state
+        const toggle = document.getElementById('auto-comment-toggle');
+        const statusText = document.getElementById('auto-comment-status-text');
+        if (toggle && data.auto_comment_enabled !== undefined) {
+            toggle.checked = data.auto_comment_enabled;
+        }
+        if (statusText) {
+            statusText.textContent = data.auto_comment_enabled ? 'التعليق الآلي: نشط 🟢' : 'التعليق الآلي: بانتظار تأكيدك ⚪';
+            statusText.className = data.auto_comment_enabled ? 'auto-status-indicator active' : 'auto-status-indicator';
+        }
+
+        // Render comments audit history
+        const wrapper = document.getElementById('comments-history-table-wrapper');
+        if (wrapper && data.history && data.history.length > 0) {
+            wrapper.innerHTML = data.history.map(item => `
+                <div class="audit-comment-item">
+                    <div class="audit-info">
+                        <div class="audit-target-title">${escapeHtml(item.post_title || item.target_urn || 'منشور قطاعي')}</div>
+                        <div class="audit-text-snippet">💬 "${escapeHtml(item.comment_text || '')}"</div>
+                    </div>
+                    <div class="audit-meta">
+                        <span class="audit-time">📅 ${item.timestamp || 'مؤخراً'}</span>
+                        ${item.public_url ? `
+                        <a href="${item.public_url}" target="_blank" class="btn-audit-view">
+                            عرض في LinkedIn ↗️
+                        </a>` : ''}
+                    </div>
+                </div>
+            `).join('');
+        }
+    } catch (e) {
+        console.debug('Failed to load comment settings:', e);
+    }
+}
+
+async function toggleAutoComment(checkbox) {
+    const isEnabled = checkbox.checked;
+    const statusText = document.getElementById('auto-comment-status-text');
+
+    if (statusText) {
+        statusText.textContent = isEnabled ? 'التعليق الآلي: نشط 🟢' : 'التعليق الآلي: بانتظار تأكيدك ⚪';
+        statusText.className = isEnabled ? 'auto-status-indicator active' : 'auto-status-indicator';
+    }
+
+    try {
+        await fetch('/api/comment/toggle', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ enabled: isEnabled })
+        });
+        showToast(isEnabled ? 'تم تفعيل التعليق الآلي المجدول 🟢' : 'تم إيقاف التعليق الآلي ⚪', 'info', 2500);
+    } catch (e) {
+        checkbox.checked = !isEnabled;
+        showToast('تعذر تغيير حالة التعليق الآلي.', 'error', 3000);
+    }
+}
+
+/* ==========================================================================
+   4. Sector Radar (Tab 3) Controller
+   ========================================================================== */
+async function loadSectorRadarTopics(force = false) {
+    const refreshBtn = document.getElementById('btn-refresh-radar');
+    if (refreshBtn) refreshBtn.classList.add('spinning');
+
+    try {
+        const url = force ? `/api/comment/trending-today?t=${Date.now()}` : '/api/comment/trending-today';
+        const res = await fetch(url);
+        const data = await res.json();
+
+        if (refreshBtn) refreshBtn.classList.remove('spinning');
+
+        if (data.success && data.topics) {
+            allRadarTopics = data.topics;
+            renderRadarGrid(allRadarTopics);
+        }
+    } catch (e) {
+        if (refreshBtn) refreshBtn.classList.remove('spinning');
+        console.warn('Radar fetch failed:', e);
+    }
+}
+
+function filterRadarSector(sectorCode) {
+    activeSectorFilter = sectorCode;
+    document.querySelectorAll('.sector-chip').forEach(c => {
+        if (c.getAttribute('data-sector') === sectorCode) {
+            c.classList.add('active');
+        } else {
+            c.classList.remove('active');
+        }
+    });
+
+    onRadarSearchInput();
+}
+
+function onRadarSearchInput() {
+    const searchInput = document.getElementById('radar-search-input');
+    const query = searchInput ? searchInput.value.trim().toLowerCase() : '';
+
+    let filtered = allRadarTopics;
+
+    // Filter by sector
+    if (activeSectorFilter && activeSectorFilter !== 'all') {
+        filtered = filtered.filter(t => (t.sector_code || '').toLowerCase() === activeSectorFilter.toLowerCase());
+    }
+
+    // Filter by search query
+    if (query) {
+        filtered = filtered.filter(t => 
+            (t.title || '').toLowerCase().includes(query) ||
+            (t.clean_title || '').toLowerCase().includes(query) ||
+            (t.summary || '').toLowerCase().includes(query) ||
+            (t.source || '').toLowerCase().includes(query)
+        );
+    }
+
+    renderRadarGrid(filtered);
+}
+
+function renderRadarGrid(topics) {
+    const grid = document.getElementById('radar-topics-grid');
+    if (!grid) return;
+
+    if (!topics || topics.length === 0) {
+        grid.innerHTML = '<div class="empty-state">لا توجد أخبار مطابقة لمعايير البحث في هذا القطاع حالياً.</div>';
+        return;
+    }
+
+    grid.innerHTML = topics.map((topic, idx) => {
+        const sectorBadge = topic.sector_badge || topic.sector || 'FinTech / PropTech';
+        const realIdx = allRadarTopics.indexOf(topic);
+
+        return `
+            <div class="radar-topic-card">
+                <div>
+                    <div class="radar-topic-top">
+                        <span class="radar-sector-badge">${escapeHtml(sectorBadge)}</span>
+                        <span class="radar-source-text">📰 ${escapeHtml(topic.source || 'أخبار اليوم')}</span>
+                    </div>
+                    <h4 class="radar-topic-headline" title="${escapeHtml(topic.title)}">
+                        ${escapeHtml(topic.clean_title || topic.title)}
+                    </h4>
+                    <p class="radar-topic-summary">${escapeHtml(topic.summary || '')}</p>
+                </div>
+
+                <div class="radar-topic-actions">
+                    <button type="button" class="btn-radar-act btn-radar-comment" onclick="loadTopicIntoCommenter(${realIdx})" title="تحميل هذا الخبر في مركز التعليق المباشر">
+                        💬 علق على هذا الموضوع
+                    </button>
+                    ${topic.source_url ? `
+                    <a href="${topic.source_url}" target="_blank" class="btn-radar-act btn-radar-source" title="قراءة الخبر الأصلي من موقع المصدر مباشرة">
+                        📰 المصدر ↗️
+                    </a>` : ''}
+                    ${topic.linkedin_search_url ? `
+                    <a href="${topic.linkedin_search_url}" target="_blank" class="btn-radar-act btn-radar-search" title="ابحث عن نقاشات هذا الخبر في LinkedIn لنسخ رابط أي منشور والتعليق عليه">
+                        🔍 بحث LinkedIn ↗️
+                    </a>` : ''}
+                </div>
+            </div>
+        `;
+    }).join('');
+}
+
+function loadTopicIntoCommenter(topicIndex) {
+    const topic = allRadarTopics[topicIndex];
+    if (!topic) return;
+
+    // Switch to comment tab
+    switchMainTab('tab-comment');
+
+    const input = document.getElementById('target-post-url-input');
+    const inputRow = document.getElementById('target-input-row');
+    const quickList = document.getElementById('user-posts-quick-list');
+
+    if (inputRow) inputRow.style.display = 'flex';
+    if (quickList) quickList.style.display = 'none';
+
+    document.querySelectorAll('.source-chip').forEach(c => c.classList.remove('active'));
+    const chipRadar = document.getElementById('chip-src-radar');
+    if (chipRadar) chipRadar.classList.add('active');
+
+    if (input) input.value = topic.clean_title || topic.title;
+
+    currentTargetPost = {
+        title: topic.clean_title || topic.title,
+        clean_title: topic.clean_title,
+        url: topic.source_url || topic.title,
+        source_url: topic.source_url,
+        linkedin_search_url: topic.linkedin_search_url,
+        search_keyword: topic.search_keyword,
+        sector: topic.sector,
+        is_linkedin_post: false,
+    };
+
+    renderVerifiedPostCard(currentTargetPost);
+
+    // Prompt user to choose method or generate AI
+    if (currentCommentMethod === 'ai') {
+        generateAiCommentDraft();
+    } else {
+        const textarea = document.getElementById('comment-body-textarea');
+        if (textarea) textarea.focus();
+    }
+
+    showToast(`تم تحميل الموضوع: "${(topic.clean_title || topic.title).slice(0, 40)}..."`, 'info', 3000);
+}
+
+function loadPostForComment(title, postId) {
+    switchMainTab('tab-comment');
+    // Clear input so user knows they need to paste the real LinkedIn URL
+    const input = document.getElementById('target-post-url-input');
+    if (input) input.value = '';
+
+    // Mark as history record - needs real URL from user
+    currentTargetPost = null;
+
+    // Switch to URL mode
+    switchCommentSourceMode('url');
+
+    // Show a helpful guide card instead of a fake post card
+    const card = document.getElementById('verified-post-card');
+    const icon = document.getElementById('verified-icon');
+    const typeLabel = document.getElementById('verified-type-label');
+    const titleElem = document.getElementById('verified-post-title');
+    const urnElem = document.getElementById('verified-post-urn');
+    const btnLk = document.getElementById('btn-open-direct-linkedin');
+    const btnSource = document.getElementById('btn-open-article-source');
+    const btnSearch = document.getElementById('btn-open-topic-search');
+
+    if (card) {
+        if (icon) icon.textContent = '📋';
+        if (typeLabel) typeLabel.textContent = 'منشور من السجل التاريخي (يتطلب رابطاً حقيقياً)';
+        if (titleElem) titleElem.textContent = title;
+        if (urnElem) {
+            urnElem.textContent = '⚠️ يرجى نسخ رابط هذا المنشور من LinkedIn ولصقه في الخانة أعلاه';
+            urnElem.style.color = '#f59e0b';
+        }
+        if (btnLk) {
+            btnLk.href = 'https://www.linkedin.com/in/me/recent-activity/all/';
+            btnLk.style.display = 'inline-flex';
+            btnLk.innerHTML = '<span>🔗 فتح منشوراتي على LinkedIn لنسخ الرابط ↗️</span>';
+        }
+        if (btnSource) btnSource.style.display = 'none';
+        if (btnSearch) btnSearch.style.display = 'none';
+        card.style.display = 'block';
+    }
+
+    showToast(`📋 افتح LinkedIn وانسخ رابط المنشور "${title.slice(0, 35)}..." ثم الصقه في الخانة أعلاه`, 'warning', 6000);
+}
+
+/* ==========================================================================
+   5. Overview Tab Handlers (Publish Now & Queue)
+   ========================================================================== */
 async function triggerPublishNow() {
     if (isPublishing) return;
     isPublishing = true;
@@ -75,298 +840,110 @@ async function triggerPublishNow() {
     const alertBox = document.getElementById('result-alert-box');
 
     btn.disabled = true;
-    alertBox.style.display = 'none';
-    progressBox.style.display = 'block';
+    if (alertBox) alertBox.style.display = 'none';
+    if (progressBox) progressBox.style.display = 'block';
 
-    // Step progression animation
     const updateStep = (stepNum, text, percent) => {
-        statusText.textContent = text;
-        barFill.style.width = percent + '%';
+        if (statusText) statusText.textContent = text;
+        if (barFill) barFill.style.width = percent + '%';
         document.querySelectorAll('.progress-steps .step').forEach((s, idx) => {
-            if (idx < stepNum) {
-                s.className = 'step active';
-            } else {
-                s.className = 'step';
-            }
+            if (idx < stepNum) s.className = 'step active';
+            else s.className = 'step';
         });
     };
 
-    const step3Elem = document.getElementById('step-3');
-    const step4Elem = document.getElementById('step-4');
-    if (step3Elem) step3Elem.textContent = '3. تصميم بطاقة الخبر';
-    if (step4Elem) step4Elem.textContent = '4. النشر على LinkedIn';
+    updateStep(1, 'جاري فحص الخلاصات وجلب أحدث خبر قطاعي موثوق...', 25);
 
-    updateStep(1, 'جاري فحص الخلاصات واكتشاف أحدث خبر تقني...', 20);
-
-    const stepTimer = setTimeout(() => {
-        updateStep(2, 'جاري صياغة منشور لينكد إن المعماري وتحليل الأبعاد الهندسية...', 45);
-    }, 4000);
-
-    const stepTimer2 = setTimeout(() => {
-        updateStep(3, 'جاري تصميم بطاقة الخبر الصحفية فائقة الدقة...', 75);
-    }, 10000);
-
-    const stepTimer3 = setTimeout(() => {
-        updateStep(4, 'جاري النشر على LinkedIn وتيليجرام...', 90);
-    }, 18000);
+    const t1 = setTimeout(() => updateStep(2, 'جاري صياغة المنشور المعماري بالذكاء الاصطناعي...', 50), 3500);
+    const t2 = setTimeout(() => updateStep(3, 'جاري تصميم بطاقة الخبر الصحفية فائقة الجودة...', 75), 9000);
+    const t3 = setTimeout(() => updateStep(4, 'جاري النشر المباشر على LinkedIn...', 90), 16000);
 
     try {
-        const response = await fetch('/api/publish-now', {
+        const resp = await fetch('/api/publish-now', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' }
         });
 
-        clearTimeout(stepTimer);
-        clearTimeout(stepTimer2);
-        clearTimeout(stepTimer3);
+        clearTimeout(t1);
+        clearTimeout(t2);
+        clearTimeout(t3);
 
-        const result = await response.json();
-        updateStep(4, 'اكتمل النشر على LinkedIn وتيليجرام بنجاح!', 100);
+        const result = await resp.json();
+        updateStep(4, 'اكتمل النشر على LinkedIn بنجاح!', 100);
 
         setTimeout(() => {
-            progressBox.style.display = 'none';
+            if (progressBox) progressBox.style.display = 'none';
             btn.disabled = false;
             isPublishing = false;
 
             if (result.success) {
                 const postUrl = result.linkedin && result.linkedin.public_url ? result.linkedin.public_url : 'https://www.linkedin.com/feed/';
-                const lkMethod = result.linkedin && result.linkedin.method === 'official_api' ? 'Official API (Safe)' : 'Session';
-
-                alertBox.className = 'result-alert-box success';
-                alertBox.innerHTML = `
-                    <div style="font-weight: 700; margin-bottom: 6px;">🎉 تم النشر بنجاح على LinkedIn وتيليجرام!</div>
-                    <div style="font-size: 13px; margin-bottom: 8px;">📌 <strong>الخبر:</strong> ${result.article_title}</div>
-                    <div style="font-size: 12px; margin-bottom: 12px;">🛡️ <strong>طريقة النشر:</strong> ${lkMethod} • تم حفظ السجل وتفادي التكرار.</div>
-                    <a href="${postUrl}" target="_blank" class="btn btn-secondary" style="padding: 6px 16px; font-size: 12px; display: inline-flex;">
-                        🔗 عرض المنشور المنشور الآن على LinkedIn
-                    </a>
-                `;
-                alertBox.style.display = 'block';
-
-                // Refresh history and queue
+                if (alertBox) {
+                    alertBox.className = 'result-alert-box success';
+                    alertBox.innerHTML = `
+                        <div style="font-weight: 700; margin-bottom: 6px;">🎉 تم النشر بنجاح على LinkedIn وتيليجرام!</div>
+                        <div style="font-size: 13px; margin-bottom: 8px;">📌 <strong>الخبر:</strong> ${escapeHtml(result.article_title || '')}</div>
+                        <a href="${postUrl}" target="_blank" class="btn btn-secondary" style="padding: 6px 16px; font-size: 12px; display: inline-flex;">
+                            🔗 عرض المنشور المنشور الآن على LinkedIn ↗️
+                        </a>
+                    `;
+                    alertBox.style.display = 'block';
+                }
+                showToast('تم النشر بنجاح على LinkedIn!', 'success', 5000);
                 refreshHistory();
                 refreshQueue();
-                pollSystemStatus();
+                pollDashboardStats();
+                loadRealLinkedInPosts();
             } else {
-                alertBox.className = 'result-alert-box error';
-                alertBox.innerHTML = `
-                    <div style="font-weight: 700; margin-bottom: 4px;">⚠️ تنبيه أثناء النشر:</div>
-                    <div style="font-size: 13px;">${result.error || (result.linkedin && result.linkedin.error) || 'تعذر استكمال النشر'}</div>
-                `;
-                alertBox.style.display = 'block';
+                if (alertBox) {
+                    alertBox.className = 'result-alert-box error';
+                    alertBox.innerHTML = `<div>⚠️ تنبيه أثناء النشر: ${result.error || 'تعذر استكمال النشر'}</div>`;
+                    alertBox.style.display = 'block';
+                }
+                showToast('فشل النشر التلقائي: ' + (result.error || ''), 'error', 5000);
             }
         }, 1200);
 
     } catch (err) {
-        clearTimeout(stepTimer);
-        clearTimeout(stepTimer2);
-        progressBox.style.display = 'none';
+        clearTimeout(t1);
+        clearTimeout(t2);
+        clearTimeout(t3);
+        if (progressBox) progressBox.style.display = 'none';
         btn.disabled = false;
         isPublishing = false;
-
-        alertBox.className = 'result-alert-box error';
-        alertBox.innerHTML = `<div>❌ حدث خطأ في الاتصال بالخادم: ${err.message}</div>`;
-        alertBox.style.display = 'block';
+        if (alertBox) {
+            alertBox.className = 'result-alert-box error';
+            alertBox.innerHTML = `<div>❌ خطأ في الاتصال: ${err.message}</div>`;
+            alertBox.style.display = 'block';
+        }
+        showToast('خطأ في الاتصال بالخادم.', 'error', 4000);
     }
 }
 
-// 2b. Publish Directly to Telegram
 async function triggerPublishTelegram() {
     if (isPublishing) return;
     isPublishing = true;
-
-    const btnLk = document.getElementById('btn-publish-now');
-    const btnTg = document.getElementById('btn-publish-telegram');
-    const progressBox = document.getElementById('publish-progress-box');
-    const statusText = document.getElementById('progress-status-text');
-    const barFill = document.getElementById('progress-bar-fill');
-    const alertBox = document.getElementById('result-alert-box');
-
-    if (btnLk) btnLk.disabled = true;
-    if (btnTg) btnTg.disabled = true;
-    alertBox.style.display = 'none';
-    progressBox.style.display = 'block';
-
-    const updateStep = (stepNum, text, percent) => {
-        statusText.textContent = text;
-        barFill.style.width = percent + '%';
-        document.querySelectorAll('.progress-steps .step').forEach((s, idx) => {
-            if (idx < stepNum) {
-                s.className = 'step active';
-            } else {
-                s.className = 'step';
-            }
-        });
-    };
-
-    const step3Elem = document.getElementById('step-3');
-    const step4Elem = document.getElementById('step-4');
-    if (step3Elem) step3Elem.textContent = '3. تصميم بطاقة الخبر';
-    if (step4Elem) step4Elem.textContent = '4. النشر على تيليجرام';
-
-    updateStep(1, 'جاري رصد أحدث خبر تقني / فنتك / بروب تك...', 25);
-
-    const stepTimer = setTimeout(() => {
-        updateStep(2, 'جاري صياغة ملخص تيليجرام المعماري والتحليل...', 50);
-    }, 4000);
-
-    const stepTimer2 = setTimeout(() => {
-        updateStep(3, 'جاري تصميم بطاقة الخبر الصحفية مع شارة التوقيع...', 75);
-    }, 10000);
-
-    const stepTimer3 = setTimeout(() => {
-        updateStep(4, 'جاري النشر على قناة تيليجرام...', 90);
-    }, 18000);
+    const btn = document.getElementById('btn-publish-telegram');
+    btn.disabled = true;
 
     try {
-        const response = await fetch('/api/publish-telegram', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' }
-        });
-
-        clearTimeout(stepTimer);
-        clearTimeout(stepTimer2);
-        clearTimeout(stepTimer3);
-
-        const result = await response.json();
-        updateStep(4, 'تم النشر على تيليجرام بنجاح!', 100);
-
-        setTimeout(() => {
-            progressBox.style.display = 'none';
-            if (btnLk) btnLk.disabled = false;
-            if (btnTg) btnTg.disabled = false;
-            isPublishing = false;
-
-            if (result.success) {
-                alertBox.className = 'result-alert-box success';
-                alertBox.innerHTML = `
-                    <div style="font-weight: 700; margin-bottom: 6px;">✈️ تم النشر بنجاح على قناة تيليجرام!</div>
-                    <div style="font-size: 13px; margin-bottom: 8px;">📌 <strong>الخبر:</strong> ${result.article_title}</div>
-                    <div style="font-size: 12px;">✅ تم إرسال الإنفوجرافيك مع الشارة الشخصية والملخص التقني المعتمد.</div>
-                `;
-                alertBox.style.display = 'block';
-
-                refreshHistory();
-                refreshQueue();
-                pollSystemStatus();
-            } else {
-                alertBox.className = 'result-alert-box error';
-                alertBox.innerHTML = `
-                    <div style="font-weight: 700; margin-bottom: 4px;">⚠️ تنبيه أثناء النشر على تيليجرام:</div>
-                    <div style="font-size: 13px;">${result.error || 'تعذر إرسال البوست إلى تيليجرام'}</div>
-                `;
-                alertBox.style.display = 'block';
-            }
-        }, 1200);
-
-    } catch (err) {
-        clearTimeout(stepTimer);
-        clearTimeout(stepTimer2);
-        progressBox.style.display = 'none';
-        if (btnLk) btnLk.disabled = false;
-        if (btnTg) btnTg.disabled = false;
+        const resp = await fetch('/api/publish-telegram', { method: 'POST' });
+        const result = await resp.json();
+        btn.disabled = false;
         isPublishing = false;
 
-        alertBox.className = 'result-alert-box error';
-        alertBox.innerHTML = `<div>❌ حدث خطأ في الاتصال بالخادم: ${err.message}</div>`;
-        alertBox.style.display = 'block';
-    }
-}
-
-// 3. Schedule Management
-async function saveSchedule(times, enabled) {
-    try {
-        const resp = await fetch('/api/schedule', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ times: times, enabled: enabled })
-        });
-        const res = await resp.json();
-        if (res.success) {
-            pollSystemStatus();
-        }
-    } catch (e) {
-        console.error('Failed to save schedule:', e);
-    }
-}
-
-function renderTimeChips() {
-    const container = document.getElementById('time-slots-container');
-    if (!container) return;
-    container.innerHTML = '';
-    activeScheduleTimes.forEach(time => {
-        const chip = document.createElement('div');
-        chip.className = 'time-chip';
-        chip.setAttribute('data-time', time);
-        chip.innerHTML = `
-            <span class="time-value">${time}</span>
-            <button class="chip-remove" onclick="removeTimeSlot('${time}')">×</button>
-        `;
-        container.appendChild(chip);
-    });
-}
-
-function addTimeSlot() {
-    const input = document.getElementById('new-slot-input');
-    const timeVal = input ? input.value.trim() : '';
-    if (!timeVal) return;
-
-    if (!activeScheduleTimes.includes(timeVal)) {
-        activeScheduleTimes.push(timeVal);
-        activeScheduleTimes.sort();
-        renderTimeChips();
-        const toggle = document.getElementById('scheduler-toggle');
-        saveSchedule(activeScheduleTimes, toggle ? toggle.checked : true);
-    }
-}
-
-function removeTimeSlot(time) {
-    activeScheduleTimes = activeScheduleTimes.filter(t => t !== time);
-    renderTimeChips();
-    const toggle = document.getElementById('scheduler-toggle');
-    saveSchedule(activeScheduleTimes, toggle ? toggle.checked : true);
-}
-
-function applyGrowthStrategy() {
-    activeScheduleTimes = ['08:45', '13:15', '18:45'];
-    renderTimeChips();
-    const toggle = document.getElementById('scheduler-toggle');
-    saveSchedule(activeScheduleTimes, toggle ? toggle.checked : true);
-}
-
-function toggleScheduler(checkbox) {
-    saveSchedule(activeScheduleTimes, checkbox.checked);
-}
-
-// 4. Save LinkedIn Token
-async function saveLinkedInToken() {
-    const input = document.getElementById('linkedin-token-input');
-    const token = input ? input.value.trim() : '';
-    if (!token) {
-        alert('يرجى إدخال الـ Access Token');
-        return;
-    }
-
-    try {
-        const resp = await fetch('/api/save-linkedin-token', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ access_token: token })
-        });
-        const res = await resp.json();
-        if (res.success) {
-            alert('✓ تم التحقق من حساب LinkedIn وحفظ الرمز بنجاح!');
-            input.value = '';
-            pollSystemStatus();
+        if (result.success) {
+            showToast('تم النشر الفوري على قناة تيليجرام بنجاح! ✈️', 'success', 4000);
         } else {
-            alert('⚠️ فشل التحقق من الرمز: ' + (res.error || 'رمز غير صالح'));
+            showToast('فشل النشر على تيليجرام: ' + (result.error || ''), 'error', 4000);
         }
     } catch (e) {
-        alert('حدث خطأ أثناء حفظ الرمز: ' + e.message);
+        btn.disabled = false;
+        isPublishing = false;
+        showToast('خطأ في الاتصال بالخادم.', 'error', 4000);
     }
 }
 
-// 5. Dynamic Queue and History Refresh
 async function refreshQueue() {
     try {
         const resp = await fetch('/api/queue');
@@ -382,12 +959,13 @@ async function refreshQueue() {
         list.innerHTML = data.articles.slice(0, 5).map(item => `
             <div class="queue-item">
                 <div class="queue-meta">
-                    <span class="queue-source">${item.source}</span>
+                    <span class="queue-source">${escapeHtml(item.source)}</span>
                     <span class="queue-score">🎯 نقاط الأهمية: ${item.score}</span>
                 </div>
-                <h4 class="queue-title">${item.title}</h4>
+                <h4 class="queue-title">${escapeHtml(item.title)}</h4>
             </div>
         `).join('');
+        showToast('تم تحديث قائمة الأخبار المجهزة.', 'info', 2000);
     } catch (e) {
         console.warn('Queue refresh failed:', e);
     }
@@ -409,8 +987,13 @@ async function refreshHistory() {
             <div class="history-item">
                 <div class="history-badge">تم النشر ✓</div>
                 <div class="history-content">
-                    <h4 class="history-title">${post.title}</h4>
-                    <span class="history-date">📅 ${post.published_at}</span>
+                    <h4 class="history-title">${escapeHtml(post.title)}</h4>
+                    <div class="history-footer">
+                        <span class="history-date">📅 ${escapeHtml(post.published_at)}</span>
+                        <button type="button" class="btn-history-test" onclick="loadPostForComment('${escapeHtml(post.title).replace(/'/g, "\\'")}', '${post.id}')">
+                            💬 علق على هذا المنشور
+                        </button>
+                    </div>
                 </div>
             </div>
         `).join('');
@@ -420,661 +1003,147 @@ async function refreshHistory() {
 }
 
 /* ==========================================================================
-   LinkedIn Organic Commenting & Quote Repost Engine Client Controller
+   6. Settings Tab (Scheduler & Token Persistence)
    ========================================================================== */
-let currentDraftPost = null;
-let engagementMode = 'comment'; // 'comment' or 'reshare'
-let isDraftingComment = false;
-let isPublishingComment = false;
-let isDraftingReshare = false;
-let isPublishingReshare = false;
-let todayTopicsList = [];
-
-function switchEngagementMode(mode) {
-    engagementMode = mode;
-    const tabComment = document.getElementById('tab-mode-comment');
-    const tabReshare = document.getElementById('tab-mode-reshare');
-    const input = document.getElementById('target-post-url-input');
-    const draftBtnText = document.getElementById('btn-draft-text');
-    const draftBtnIcon = document.getElementById('btn-draft-icon');
-    const fieldLabel = document.getElementById('review-field-label');
-    const publishBtn = document.getElementById('btn-publish-comment');
-    const publishIcon = document.getElementById('btn-publish-icon');
-    const publishText = document.getElementById('btn-publish-text');
-    const badgeMode = document.getElementById('review-badge-mode');
-    const guidanceContent = document.getElementById('review-guidance-content');
-
-    if (mode === 'reshare') {
-        if (tabComment) tabComment.classList.remove('active');
-        if (tabReshare) tabReshare.classList.add('active');
-        if (input) {
-            input.placeholder = "ضع رابط المنشور أو المقال الذي تريد إعادة مشاركته مع تحليلك، أو اتركه فارغاً لاختيار تريند اليوم...";
-        }
-        if (draftBtnIcon) draftBtnIcon.textContent = '🚀';
-        if (draftBtnText) draftBtnText.textContent = 'إعداد إعادة المشاركة والتحليل (Quote Repost)';
-        if (fieldLabel) fieldLabel.textContent = '✍️ تحليلك التنفيذي لإعادة المشاركة بالإنجليزية (Quote Repost Commentary):';
-        if (publishIcon) publishIcon.textContent = '🚀';
-        if (publishText) publishText.textContent = 'نشر إعادة المشاركة الآن على حسابك الشخصي';
-        if (publishBtn) publishBtn.classList.add('btn-publish-reshare');
-        if (badgeMode) {
-            badgeMode.textContent = '🚀 Quote Repost';
-            badgeMode.className = 'badge-pill pill-purple';
-        }
-        if (guidanceContent) {
-            guidanceContent.innerHTML = '<strong>توضيح بخصوص إعادة المشاركة (Quote Repost):</strong> سيتم نشر هذا التحليل مباشرة على حسابك الشخصي في LinkedIn مع إرفاق المنشور/المقال الأصلي، مما يعزز ظهور حسابك أمام شبكتك والمهتمين بالقطاع.';
-        }
-    } else {
-        if (tabReshare) tabReshare.classList.remove('active');
-        if (tabComment) tabComment.classList.add('active');
-        if (input) {
-            input.placeholder = "ضع رابط أي منشور (عربي أو إنجليزي) ترغب بالتعليق عليه، أو اتركه فارغاً لاستكشاف أخبار اليوم...";
-        }
-        if (draftBtnIcon) draftBtnIcon.textContent = '⚡';
-        if (draftBtnText) draftBtnText.textContent = 'اختبار تعليق على خبر / منشور (اليوم)';
-        if (fieldLabel) fieldLabel.textContent = '✍️ نص التعليق المقترح بالإنجليزية (Executive English CTO Comment):';
-        if (publishIcon) publishIcon.textContent = '💬';
-        if (publishText) publishText.textContent = 'علق الآن على LinkedIn';
-        if (publishBtn) publishBtn.classList.remove('btn-publish-reshare');
-        if (badgeMode) {
-            badgeMode.textContent = '🇬🇧 Executive English';
-            badgeMode.className = 'badge-pill pill-blue';
-        }
-        if (guidanceContent) {
-            guidanceContent.innerHTML = '<strong>توضيح بخصوص النشر:</strong> هذا الموضوع تم استكشافه من أحدث أخبار اليوم وتوليد صياغة CTO احترافية عليه بالإنجليزية. يمكنك تعديل النص ومراجعته بالأسفل، ثم نشره فوراً على لينكد إن بنقرة واحدة!';
-        }
-    }
+function initScheduleChips() {
+    const chips = document.querySelectorAll('.time-chip');
+    activeScheduleTimes = Array.from(chips).map(c => c.getAttribute('data-time')).filter(Boolean);
 }
 
-function triggerEngagementAction() {
-    const input = document.getElementById('target-post-url-input');
-    const val = input ? input.value.trim() : '';
-    let matchedTopic = null;
-    if (val && todayTopicsList && todayTopicsList.length > 0) {
-        matchedTopic = todayTopicsList.find(t => 
-            t.clean_title === val || 
-            t.title === val || 
-            (t.source_url && t.source_url === val) ||
-            (t.clean_title && val.includes(t.clean_title)) ||
-            (t.title && val.includes(t.title))
-        );
-    }
-
-    if (engagementMode === 'reshare') {
-        triggerDraftReshare(matchedTopic);
-    } else {
-        triggerDraftComment(matchedTopic);
-    }
-}
-
-function triggerEngagementPublish() {
-    if (engagementMode === 'reshare') {
-        triggerPublishReshare();
-    } else {
-        triggerPublishComment();
-    }
-}
-
-async function triggerDraftComment(selectedTopic = null) {
-    if (isDraftingComment) return;
-    isDraftingComment = true;
-
-    const urlInput = document.getElementById('target-post-url-input');
-    const draftBtn = document.getElementById('btn-draft-comment');
-    const loadingBox = document.getElementById('comment-loading-box');
-    const reviewBox = document.getElementById('comment-review-box');
-    const alertBox = document.getElementById('comment-alert-box');
-
-    let targetUrl = urlInput ? urlInput.value.trim() : '';
-
-    if (!selectedTopic && targetUrl && todayTopicsList && todayTopicsList.length > 0) {
-        selectedTopic = todayTopicsList.find(t => 
-            t.clean_title === targetUrl || 
-            t.title === targetUrl || 
-            (t.source_url && t.source_url === targetUrl)
-        );
-    }
-
-    let payload = { target_url: targetUrl };
-    if (selectedTopic) {
-        payload = {
-            target_url: selectedTopic.source_url || targetUrl,
-            target_title: selectedTopic.title || selectedTopic.clean_title || '',
-            target_text: selectedTopic.clean_title || selectedTopic.title || '',
-            search_keyword: selectedTopic.search_keyword || '',
-            linkedin_search_url: selectedTopic.linkedin_search_url || '',
-            linkedin_search_today_url: selectedTopic.linkedin_search_today_url || ''
-        };
-    }
-
-    draftBtn.disabled = true;
-    alertBox.style.display = 'none';
-    reviewBox.style.display = 'none';
-    loadingBox.style.display = 'flex';
-
-    try {
-        const response = await fetch('/api/comment/draft', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify(payload)
-        });
-
-        const data = await response.json();
-        loadingBox.style.display = 'none';
-        draftBtn.disabled = false;
-        isDraftingComment = false;
-
-        if (data.success) {
-            currentDraftPost = data;
-
-            document.getElementById('review-target-title').textContent = data.post_title || 'منشور قطاعي متخصص';
-            
-            const urnElem = document.getElementById('review-target-urn');
-            const typeTag = document.getElementById('review-target-type-tag');
-            const linkedinLink = document.getElementById('review-linkedin-link');
-            const linkedinLinkText = document.getElementById('review-linkedin-link-text');
-            const sourceLink = document.getElementById('review-source-link');
-            const guidanceBox = document.getElementById('review-comment-guidance');
-
-            const searchTodayLink = document.getElementById('review-linkedin-today-link');
-            const searchKwBadge = document.getElementById('review-search-keyword-badge');
-            const searchKwVal = document.getElementById('review-search-keyword-val');
-
-            if (data.is_linkedin_post) {
-                if (typeTag) typeTag.textContent = '📌 منشور LinkedIn مستهدف:';
-                if (urnElem) urnElem.textContent = data.post_urn || 'منشور رسمي على LinkedIn';
-                if (linkedinLink) {
-                    linkedinLink.href = data.linkedin_url || data.post_url || '#';
-                    linkedinLink.style.display = 'inline-flex';
-                }
-                if (linkedinLinkText) {
-                    linkedinLinkText.textContent = '🔗 فتح المنشور على LinkedIn في تبويب جديد ↗️';
-                }
-                if (searchTodayLink) searchTodayLink.style.display = 'none';
-                if (searchKwBadge) searchKwBadge.style.display = 'none';
-                if (sourceLink) sourceLink.style.display = 'none';
-                if (guidanceBox) guidanceBox.style.display = 'none';
-            } else {
-                if (typeTag) typeTag.textContent = '📰 موضوع قطاعي مقترح للنقاش:';
-                if (urnElem) urnElem.textContent = 'استكشاف قطاعي ذكي';
-                if (sourceLink) {
-                    if (data.source_url) {
-                        sourceLink.href = data.source_url;
-                        sourceLink.style.display = 'inline-flex';
-                    } else {
-                        sourceLink.style.display = 'none';
-                    }
-                }
-                if (linkedinLink) {
-                    linkedinLink.href = data.linkedin_search_url || data.linkedin_url || 'https://www.linkedin.com/search/results/content/';
-                    linkedinLink.style.display = 'inline-flex';
-                }
-                if (linkedinLinkText) {
-                    linkedinLinkText.textContent = data.search_keyword 
-                        ? `🔍 استعراض منشورات (${data.search_keyword}) على LinkedIn ↗️`
-                        : '🔍 استعراض منشورات هذا الخبر على LinkedIn (الأحدث) ↗️';
-                }
-                if (searchTodayLink) {
-                    if (data.linkedin_search_today_url) {
-                        searchTodayLink.href = data.linkedin_search_today_url;
-                        searchTodayLink.style.display = 'inline-flex';
-                    } else {
-                        searchTodayLink.style.display = 'none';
-                    }
-                }
-                if (searchKwBadge && searchKwVal) {
-                    if (data.search_keyword) {
-                        searchKwVal.textContent = data.search_keyword;
-                        searchKwBadge.style.display = 'inline-flex';
-                    } else {
-                        searchKwBadge.style.display = 'none';
-                    }
-                }
-                if (guidanceBox) guidanceBox.style.display = 'flex';
-            }
-
-            const textarea = document.getElementById('review-comment-textarea');
-            if (textarea) {
-                textarea.value = data.comment_text || '';
-            }
-
-            reviewBox.style.display = 'block';
-            reviewBox.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
-        } else {
-            alertBox.className = 'comment-alert-box error';
-            alertBox.innerHTML = `<strong>⚠️ تنبيه:</strong> ${data.error || 'تعذر استكشاف المنشور أو توليد التعليق.'}`;
-            alertBox.style.display = 'block';
-        }
-    } catch (err) {
-        loadingBox.style.display = 'none';
-        draftBtn.disabled = false;
-        isDraftingComment = false;
-        alertBox.className = 'comment-alert-box error';
-        alertBox.innerHTML = `<strong>❌ خطأ في الاتصال:</strong> ${err.message}`;
-        alertBox.style.display = 'block';
-    }
-}
-
-async function triggerPublishComment() {
-    if (isPublishingComment || !currentDraftPost) return;
-    isPublishingComment = true;
-
-    const publishBtn = document.getElementById('btn-publish-comment');
-    const textarea = document.getElementById('review-comment-textarea');
-    const alertBox = document.getElementById('comment-alert-box');
-
-    const commentText = textarea ? textarea.value.trim() : '';
-    if (!commentText) {
-        alert('الرجاء التأكد من وجود نص للتعليق قبل النشر.');
-        isPublishingComment = false;
-        return;
-    }
-
-    publishBtn.disabled = true;
-    publishBtn.innerHTML = '<span class="spinner" style="width:16px;height:16px;border-width:2px;"></span> جاري النشر على LinkedIn...';
-    alertBox.style.display = 'none';
-
-    try {
-        const targetUrnOrUrl = currentDraftPost.post_urn || currentDraftPost.target_url || currentDraftPost.source_url || currentDraftPost.post_url || '';
-        const response = await fetch('/api/comment/publish', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({
-                target_urn: targetUrnOrUrl,
-                comment_text: commentText,
-                post_title: currentDraftPost.post_title
-            })
-        });
-
-        const result = await response.json();
-        publishBtn.disabled = false;
-        publishBtn.innerHTML = '<span class="btn-icon">💬</span><span class="btn-text">علق الآن على LinkedIn</span>';
-        isPublishingComment = false;
-
-        if (result.success) {
-            const viewUrl = result.public_url || (currentDraftPost.post_urn ? `https://www.linkedin.com/feed/update/${currentDraftPost.post_urn}` : 'https://www.linkedin.com/feed/');
-            alertBox.className = 'comment-alert-box success';
-            alertBox.innerHTML = `
-                <div style="font-weight: 700; margin-bottom: 6px;">🎉 تم نشر تعليقك بنجاح وبشكل فوري على LinkedIn!</div>
-                <div style="font-size: 13px; margin-bottom: 12px;">👤 المنشور المستهدف: <strong>${currentDraftPost.post_title}</strong></div>
-                <a href="${viewUrl}" target="_blank" class="btn btn-secondary" style="padding: 8px 18px; font-size: 13px; display: inline-flex; align-items: center; gap: 6px;">
-                    🔗 اضغط هنا لفتح المنشور على LinkedIn ومشاهدة تعليقك منشوراً الآن ↗️
-                </a>
-            `;
-            alertBox.style.display = 'block';
-            alertBox.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
-        } else {
-            alertBox.className = 'comment-alert-box error';
-            alertBox.innerHTML = `
-                <div style="font-weight: 700; margin-bottom: 4px;">⚠️ تنبيه أثناء نشر التعليق:</div>
-                <div style="font-size: 13px;">${result.error || 'تعذر إرسال التعليق إلى واجهة LinkedIn الرسمية. تأكد من ربط حسابك بـ Access Token.'}</div>
-            `;
-            alertBox.style.display = 'block';
-        }
-    } catch (err) {
-        publishBtn.disabled = false;
-        publishBtn.innerHTML = '<span class="btn-icon">💬</span><span class="btn-text">علق الآن على LinkedIn</span>';
-        isPublishingComment = false;
-        alertBox.className = 'comment-alert-box error';
-        alertBox.innerHTML = `<strong>❌ خطأ غير متوقع:</strong> ${err.message}`;
-        alertBox.style.display = 'block';
-    }
-}
-
-async function triggerDraftReshare(selectedTopic = null) {
-    if (isDraftingReshare) return;
-    isDraftingReshare = true;
-
-    const urlInput = document.getElementById('target-post-url-input');
-    const draftBtn = document.getElementById('btn-draft-comment');
-    const loadingBox = document.getElementById('comment-loading-box');
-    const loadingText = document.getElementById('comment-loading-text');
-    const reviewBox = document.getElementById('comment-review-box');
-    const alertBox = document.getElementById('comment-alert-box');
-
-    let targetUrl = urlInput ? urlInput.value.trim() : '';
-
-    if (!selectedTopic && targetUrl && todayTopicsList && todayTopicsList.length > 0) {
-        selectedTopic = todayTopicsList.find(t => 
-            t.clean_title === targetUrl || 
-            t.title === targetUrl || 
-            (t.source_url && t.source_url === targetUrl)
-        );
-    }
-
-    let payload = { target_url: targetUrl };
-    if (selectedTopic) {
-        payload = {
-            target_url: selectedTopic.source_url || targetUrl,
-            target_title: selectedTopic.clean_title || selectedTopic.title || '',
-            target_text: selectedTopic.clean_title || selectedTopic.title || '',
-            search_keyword: selectedTopic.search_keyword || '',
-            linkedin_search_url: selectedTopic.linkedin_search_url || '',
-            linkedin_search_today_url: selectedTopic.linkedin_search_today_url || ''
-        };
-    }
-
-    draftBtn.disabled = true;
-    alertBox.style.display = 'none';
-    reviewBox.style.display = 'none';
-    if (loadingText) {
-        loadingText.textContent = 'جاري تحليل المنشور وصياغة رأي تنفيذي معزز بالهندسة والـ FinTech (Quote Repost)...';
-    }
-    loadingBox.style.display = 'flex';
-
-    try {
-        const response = await fetch('/api/reshare/draft', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify(payload)
-        });
-
-        const data = await response.json();
-        loadingBox.style.display = 'none';
-        draftBtn.disabled = false;
-        isDraftingReshare = false;
-
-        if (data.success) {
-            currentDraftPost = data;
-
-            document.getElementById('review-target-title').textContent = data.post_title || 'موضوع تقني رائج';
-
-            const urnElem = document.getElementById('review-target-urn');
-            const typeTag = document.getElementById('review-target-type-tag');
-            const linkedinLink = document.getElementById('review-linkedin-link');
-            const linkedinLinkText = document.getElementById('review-linkedin-link-text');
-            const sourceLink = document.getElementById('review-source-link');
-            const guidanceBox = document.getElementById('review-comment-guidance');
-            const searchTodayLink = document.getElementById('review-linkedin-today-link');
-            const searchKwBadge = document.getElementById('review-search-keyword-badge');
-            const searchKwVal = document.getElementById('review-search-keyword-val');
-
-            if (data.post_urn || (data.target_url && data.target_url.includes('linkedin.com'))) {
-                if (typeTag) typeTag.textContent = '🚀 منشور LinkedIn المراد إعادة مشاركته:';
-                if (urnElem) urnElem.textContent = data.post_urn || 'منشور رسمي على LinkedIn';
-                if (linkedinLink) {
-                    linkedinLink.href = data.target_url || data.post_url || 'https://www.linkedin.com/feed/';
-                    linkedinLink.style.display = 'inline-flex';
-                }
-                if (linkedinLinkText) {
-                    linkedinLinkText.textContent = '🔗 فتح المنشور على LinkedIn في تبويب جديد ↗️';
-                }
-                if (sourceLink) sourceLink.style.display = 'none';
-            } else {
-                if (typeTag) typeTag.textContent = '🚀 مقال إخباري مراد تحليله ومشاركته:';
-                if (urnElem) urnElem.textContent = 'مقال قطاعي موثوق';
-                if (sourceLink) {
-                    if (data.source_url) {
-                        sourceLink.href = data.source_url;
-                        sourceLink.style.display = 'inline-flex';
-                    } else {
-                        sourceLink.style.display = 'none';
-                    }
-                }
-                if (linkedinLink) {
-                    linkedinLink.href = data.linkedin_search_url || 'https://www.linkedin.com/search/results/content/';
-                    linkedinLink.style.display = 'inline-flex';
-                }
-                if (linkedinLinkText) {
-                    linkedinLinkText.textContent = data.search_keyword 
-                        ? `🔍 استعراض منشورات (${data.search_keyword}) على LinkedIn ↗️`
-                        : '🔍 استعراض منشورات هذا الخبر على LinkedIn ↗️';
-                }
-            }
-            if (searchTodayLink) searchTodayLink.style.display = 'none';
-            if (searchKwBadge && searchKwVal) {
-                if (data.search_keyword) {
-                    searchKwVal.textContent = data.search_keyword;
-                    searchKwBadge.style.display = 'inline-flex';
-                } else {
-                    searchKwBadge.style.display = 'none';
-                }
-            }
-            if (guidanceBox) guidanceBox.style.display = 'flex';
-
-            const textarea = document.getElementById('review-comment-textarea');
-            if (textarea) {
-                textarea.value = data.commentary || '';
-            }
-
-            reviewBox.style.display = 'block';
-            reviewBox.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
-        } else {
-            alertBox.className = 'comment-alert-box error';
-            alertBox.innerHTML = `<strong>⚠️ تنبيه:</strong> ${data.error || 'تعذر صياغة إعادة المشاركة.'}`;
-            alertBox.style.display = 'block';
-        }
-    } catch (err) {
-        loadingBox.style.display = 'none';
-        draftBtn.disabled = false;
-        isDraftingReshare = false;
-        alertBox.className = 'comment-alert-box error';
-        alertBox.innerHTML = `<strong>❌ خطأ في الاتصال:</strong> ${err.message}`;
-        alertBox.style.display = 'block';
-    }
-}
-
-async function triggerPublishReshare() {
-    if (isPublishingReshare || !currentDraftPost) return;
-    isPublishingReshare = true;
-
-    const publishBtn = document.getElementById('btn-publish-comment');
-    const textarea = document.getElementById('review-comment-textarea');
-    const alertBox = document.getElementById('comment-alert-box');
-
-    const commentary = textarea ? textarea.value.trim() : '';
-    if (!commentary) {
-        alert('الرجاء التأكد من وجود نص التحليل قبل إعادة المشاركة.');
-        isPublishingReshare = false;
-        return;
-    }
-
-    publishBtn.disabled = true;
-    publishBtn.innerHTML = '<span class="spinner" style="width:16px;height:16px;border-width:2px;"></span> جاري نشر إعادة المشاركة على حسابك...';
-    alertBox.style.display = 'none';
-
-    try {
-        const target = currentDraftPost.post_urn || currentDraftPost.target_url || currentDraftPost.source_url || '';
-        const response = await fetch('/api/reshare/publish', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({
-                target_urn_or_url: target,
-                commentary: commentary,
-                post_title: currentDraftPost.post_title
-            })
-        });
-
-        const result = await response.json();
-        publishBtn.disabled = false;
-        publishBtn.innerHTML = '<span class="btn-icon" id="btn-publish-icon">🚀</span><span class="btn-text" id="btn-publish-text">نشر إعادة المشاركة الآن على حسابك الشخصي</span>';
-        isPublishingReshare = false;
-
-        if (result.success) {
-            const viewUrl = result.public_url || 'https://www.linkedin.com/feed/';
-            alertBox.className = 'comment-alert-box success';
-            alertBox.innerHTML = `
-                <div style="font-weight: 700; margin-bottom: 6px;">🎉 تم نشر إعادة المشاركة (Quote Repost) بنجاح على حسابك في LinkedIn!</div>
-                <div style="font-size: 13px; margin-bottom: 12px;">📰 المنشور / الموضوع: <strong>${escapeHtml(currentDraftPost.post_title)}</strong></div>
-                <a href="${viewUrl}" target="_blank" class="btn btn-secondary" style="padding: 8px 18px; font-size: 13px; display: inline-flex; align-items: center; gap: 6px;">
-                    🔗 اضغط هنا لفتح المنشور على حسابك في LinkedIn ومشاهدته مباشرة ↗️
-                </a>
-            `;
-            alertBox.style.display = 'block';
-            alertBox.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
-        } else {
-            alertBox.className = 'comment-alert-box error';
-            alertBox.innerHTML = `
-                <div style="font-weight: 700; margin-bottom: 4px;">⚠️ تنبيه أثناء نشر إعادة المشاركة:</div>
-                <div style="font-size: 13px;">${result.error || 'تعذر إرسال المنشور إلى LinkedIn. تأكد من صلاحية الـ Access Token.'}</div>
-            `;
-            alertBox.style.display = 'block';
-        }
-    } catch (err) {
-        publishBtn.disabled = false;
-        publishBtn.innerHTML = '<span class="btn-icon" id="btn-publish-icon">🚀</span><span class="btn-text" id="btn-publish-text">نشر إعادة المشاركة الآن على حسابك الشخصي</span>';
-        isPublishingReshare = false;
-        alertBox.className = 'comment-alert-box error';
-        alertBox.innerHTML = `<strong>❌ خطأ غير متوقع:</strong> ${err.message}`;
-        alertBox.style.display = 'block';
-    }
-}
-
-// Quick Actions - Guaranteed active LinkedIn discussions sorted by date_posted
-function openTrendingLinkedInSearch(sectorType = 'fintech') {
-    let query = '"Saudi Fintech" OR SAMA';
-    if (sectorType === 'proptech') {
-        query = '"Saudi Proptech" OR ROSHN';
-    } else if (sectorType === 'roshn') {
-        query = 'ROSHN OR "روشن"';
-    } else if (sectorType === 'sama') {
-        query = 'SAMA OR "البنك المركزي السعودي"';
-    }
-    const encoded = encodeURIComponent(query);
-    // Sort by date_posted ensures newest posts from today are displayed and zero-results bug is avoided
-    const url = `https://www.linkedin.com/search/results/content/?keywords=${encoded}&sortBy=%22date_posted%22`;
-    window.open(url, '_blank');
-}
-
-let latestPublishedUserPost = null;
-
-async function checkLatestPublishedUserPost() {
-    try {
-        const res = await fetch('/api/comment/latest-post');
-        const data = await res.json();
-        if (data.success && data.post) {
-            latestPublishedUserPost = data.post;
-            const btn = document.getElementById('btn-chip-my-post');
-            if (btn) {
-                btn.style.display = 'inline-flex';
-                btn.title = data.post.title || 'آخر منشور تم نشره من حسابك';
-            }
-        }
-    } catch (e) {
-        // silent
-    }
-}
-
-function quickFillMyLatestPost() {
-    if (!latestPublishedUserPost) return;
-    const input = document.getElementById('target-post-url-input');
-    if (input) {
-        input.value = latestPublishedUserPost.url || (latestPublishedUserPost.urn ? `https://www.linkedin.com/feed/update/${latestPublishedUserPost.urn}` : '');
-        triggerDraftComment();
-    }
-}
-
-async function toggleAutoComment(checkbox) {
+async function toggleScheduler(checkbox) {
     const isEnabled = checkbox.checked;
-    const statusText = document.getElementById('auto-comment-status-text');
-
-    if (statusText) {
-        statusText.textContent = isEnabled ? 'التعليق الآلي: نشط 🟢' : 'التعليق الآلي: بانتظار تأكيدك ⚪';
-        statusText.className = isEnabled ? 'auto-status-indicator active' : 'auto-status-indicator';
-    }
-
     try {
-        const resp = await fetch('/api/comment/toggle', {
+        await fetch('/api/schedule', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ enabled: isEnabled })
+            body: JSON.stringify({ times: activeScheduleTimes, enabled: isEnabled })
         });
-        const data = await resp.json();
-        console.log('Autonomous comment toggle result:', data);
+        showToast(isEnabled ? 'الجدولة التلقائية: مفعلة 🟢' : 'الجدولة التلقائية: معطلة ⚪', 'info', 2500);
     } catch (e) {
-        console.error('Failed to toggle commenting mode:', e);
         checkbox.checked = !isEnabled;
+        showToast('فشل تعديل حالة الجدولة.', 'error', 3000);
     }
 }
 
-// ---------------------------------------------------------------------------
-// Today's Hot Topics Loader & Interactive Switcher
-// ---------------------------------------------------------------------------
-async function loadTrendingTodayTopics(force = false) {
-    const refreshBtn = document.getElementById('btn-refresh-today');
-    if (refreshBtn) refreshBtn.classList.add('spinning');
+function removeTimeSlot(timeVal) {
+    activeScheduleTimes = activeScheduleTimes.filter(t => t !== timeVal);
+    renderTimeChips();
+    saveScheduleToServer();
+}
 
+function addTimeSlot() {
+    const input = document.getElementById('new-slot-input');
+    const val = input ? input.value : '';
+    if (!val) return;
+    if (!activeScheduleTimes.includes(val)) {
+        activeScheduleTimes.push(val);
+        activeScheduleTimes.sort();
+        renderTimeChips();
+        saveScheduleToServer();
+        showToast(`تمت إضافة الموعد: ${val}`, 'success', 2000);
+    }
+}
+
+function applyGrowthStrategy() {
+    activeScheduleTimes = ['08:45', '13:15', '18:45'];
+    renderTimeChips();
+    saveScheduleToServer();
+    showToast('تم تطبيق استراتيجية النمو الثلاثية (08:45 • 13:15 • 18:45)', 'success', 3000);
+}
+
+function renderTimeChips() {
+    const container = document.getElementById('time-slots-container');
+    if (!container) return;
+    container.innerHTML = activeScheduleTimes.map(t => `
+        <div class="time-chip" data-time="${t}">
+            <span class="time-value">${t}</span>
+            <button class="chip-remove" onclick="removeTimeSlot('${t}')">×</button>
+        </div>
+    `).join('');
+}
+
+async function saveScheduleToServer() {
+    const toggle = document.getElementById('scheduler-toggle');
+    const isEnabled = toggle ? toggle.checked : true;
     try {
-        const url = force ? `/api/comment/trending-today?t=${Date.now()}` : '/api/comment/trending-today';
-        const res = await fetch(url);
-        const data = await res.json();
-        const container = document.getElementById('trending-today-section');
-        const grid = document.getElementById('trending-today-grid');
-
-        if (refreshBtn) refreshBtn.classList.remove('spinning');
-        if (!container || !grid) return;
-
-        if (data.success && data.topics && data.topics.length > 0) {
-            todayTopicsList = data.topics;
-            grid.innerHTML = '';
-            data.topics.forEach((topic, idx) => {
-                const card = document.createElement('div');
-                card.className = 'today-topic-card';
-                card.innerHTML = `
-                    <div class="today-topic-header">
-                        <span class="today-topic-badge">${escapeHtml(topic.search_keyword || 'FinTech / PropTech')}</span>
-                        <span style="font-size: 10px; color: var(--text-muted);">${escapeHtml(topic.source || 'أخبار اليوم')}</span>
-                    </div>
-                    <div class="today-topic-title" title="${escapeHtml(topic.title)}">${escapeHtml(topic.clean_title || topic.title)}</div>
-                    <div class="today-topic-actions">
-                        <button type="button" class="btn-topic-action btn-topic-primary" onclick="selectTodayTopicIndex(${idx}, 'comment')" title="توليد تعليق CTO مباشر لهذا الخبر">
-                            💬 تعليق CTO
-                        </button>
-                        <button type="button" class="btn-topic-action btn-topic-reshare" onclick="selectTodayTopicIndex(${idx}, 'reshare')" title="إعادة مشاركة وتحليل تريند على حسابك">
-                            🚀 مشاركة
-                        </button>
-                        ${topic.source_url ? `
-                        <a href="${topic.source_url}" target="_blank" class="btn-topic-action btn-topic-source" title="فتح الخبر الأصلي بموقع المصدر مباشرة ↗️">
-                            📰 الخبر ↗️
-                        </a>` : ''}
-                        <a href="${topic.linkedin_search_url}" target="_blank" class="btn-topic-action" title="استعراض منشورات النقاش حول (${escapeHtml(topic.search_keyword || 'هذا الخبر')}) على LinkedIn">
-                            🔍 LinkedIn ↗️
-                        </a>
-                    </div>
-                `;
-                grid.appendChild(card);
-            });
-            container.style.display = 'block';
-        }
+        await fetch('/api/schedule', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ times: activeScheduleTimes, enabled: isEnabled })
+        });
     } catch (e) {
-        console.warn('Failed to load today trending topics:', e);
-        if (refreshBtn) refreshBtn.classList.remove('spinning');
+        console.warn('Save schedule failed:', e);
     }
 }
 
-function refreshTodayTrendingTopics() {
-    loadTrendingTodayTopics(true);
-}
-
-function selectTodayTopicIndex(idx, mode = 'comment') {
-    const topic = todayTopicsList[idx];
-    if (!topic) return;
-
-    switchEngagementMode(mode);
-    const input = document.getElementById('target-post-url-input');
+function toggleTokenVisibility() {
+    const input = document.getElementById('linkedin-token-input');
     if (input) {
-        input.value = topic.clean_title || topic.title;
-    }
-
-    if (mode === 'reshare') {
-        triggerDraftReshare(topic);
-    } else {
-        triggerDraftComment(topic);
+        input.type = input.type === 'password' ? 'text' : 'password';
     }
 }
 
-function selectTodayTopic(title, sourceUrl = '', mode = 'comment') {
-    const matched = todayTopicsList.find(t => (t.title === title || t.clean_title === title || (sourceUrl && t.source_url === sourceUrl)));
-    if (matched) {
-        const idx = todayTopicsList.indexOf(matched);
-        selectTodayTopicIndex(idx, mode);
+async function saveLinkedInToken() {
+    const input = document.getElementById('linkedin-token-input');
+    const alertBox = document.getElementById('token-result-alert');
+    const token = input ? input.value.trim() : '';
+
+    if (!token) {
+        showToast('يرجى إدخال الـ Access Token أولاً.', 'warning', 3000);
         return;
     }
-    switchEngagementMode(mode);
-    const input = document.getElementById('target-post-url-input');
-    if (input) {
-        input.value = sourceUrl || title;
-        triggerEngagementAction();
+
+    try {
+        const resp = await fetch('/api/save-linkedin-token', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ access_token: token })
+        });
+
+        const res = await resp.json();
+        if (alertBox) {
+            alertBox.style.display = 'block';
+            if (res.success) {
+                alertBox.className = 'token-result-alert success';
+                alertBox.textContent = `✅ ${res.message} (معرف الحساب: ${res.person_urn || 'موثق'})`;
+                showToast('تم حفظ وفحص LinkedIn Token بنجاح دائم في .env!', 'success', 4000);
+                pollSystemStatus();
+                pollDashboardStats();
+            } else {
+                alertBox.className = 'token-result-alert error';
+                alertBox.textContent = `⚠️ ${res.error}`;
+                showToast('فشل فحص صلاحية الـ Token.', 'error', 4000);
+            }
+        }
+    } catch (e) {
+        showToast(`خطأ في حفظ الـ Token: ${e.message}`, 'error', 4000);
     }
+}
+
+/* ==========================================================================
+   7. Toast Notification Utility
+   ========================================================================== */
+function showToast(message, type = 'info', duration = 3500) {
+    const container = document.getElementById('toast-container');
+    if (!container) return;
+
+    const toast = document.createElement('div');
+    toast.className = `toast toast-${type}`;
+
+    let icon = 'ℹ️';
+    if (type === 'success') icon = '✅';
+    else if (type === 'error') icon = '❌';
+    else if (type === 'warning') icon = '⚠️';
+
+    toast.innerHTML = `<span>${icon}</span><span>${escapeHtml(message)}</span>`;
+    container.appendChild(toast);
+
+    setTimeout(() => {
+        toast.style.opacity = '0';
+        toast.style.transform = 'translateY(10px)';
+        toast.style.transition = 'all 0.3s ease';
+        setTimeout(() => toast.remove(), 300);
+    }, duration);
 }
 
 function escapeHtml(str) {
@@ -1086,4 +1155,3 @@ function escapeHtml(str) {
         .replace(/"/g, '&quot;')
         .replace(/'/g, '&#039;');
 }
-

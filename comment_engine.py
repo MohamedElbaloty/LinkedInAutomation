@@ -401,29 +401,52 @@ def build_linkedin_search_urls(keywords: str, title: str = "", source_url: str =
 
 
 DISALLOWED_TOPIC_TERMS = {
+    "flight", "divert", "cockpit", "crash", "airline", "airport", "plane", "pilot",
+    "hijack", "passengers", "kohli", "cricket", "football", "fifa", "sports",
+    "murder", "police", "accident", "killed", "casualty", "clash", "bomb", "army",
     "houthi", "war", "missile", "drone", "military", "strike", "attack", "israel",
-    "gaza", "yemen", "weapons", "killed", "casualt", "clash", "bomb", "army",
+    "gaza", "yemen", "weapons", "terror", "hostage", "shooting", "smuggling", "drugs"
 }
 
-SECTOR_RELEVANCE_TERMS = {
-    "fintech", "proptech", "real estate", "bank", "sama", "payment", "escrow",
-    "deed", "roshn", "tech", "digital", "startup", "invest", "funding", "saudi",
-    "gcc", "uae", "market", "wealth", "asset", "open banking", "sarie", "phonepe",
+CORE_SECTOR_KEYWORDS = {
+    "fintech", "proptech", "open banking", "sama", "central bank", "payment", "payments",
+    "escrow", "deed", "title deed", "roshn", "real estate", "property tech", "prop tech",
+    "ai", "artificial intelligence", "agentic", "llm", "startup", "startups", "funding",
+    "seed round", "series a", "series b", "venture capital", "vc", "tokeniz", "tokenis",
+    "digital bank", "digital banking", "credit scoring", "avm", "sarie", "mada", "tamara",
+    "tabby", "lean tech", "geidea", "stc pay", "urpay", "d360", "digital transformation",
+    "cloud infrastructure", "saudi payments", "bank", "banking", "fintech saudi"
 }
+
+
+def classify_topic_sector(title: str, summary: str = "") -> Dict[str, str]:
+    """Classifies a news topic into one of the 4 defined strategic sectors."""
+    text = f"{title} {summary}".lower()
+    if any(k in text for k in ["sama", "central bank", "البنك المركزي", "sandbox", "open banking", "sarie", "تنظيمات"]):
+        return {"code": "sama", "name": "تشريعات SAMA والبنك المركزي", "badge": "🏛️ SAMA & Regulations"}
+    elif any(k in text for k in ["proptech", "real estate", "عقار", "roshn", "روشن", "rega", "الهيئة العامة للعقار", "deed", "escrow", "wafi"]):
+        return {"code": "proptech", "name": "التقنية العقارية PropTech", "badge": "🏢 PropTech"}
+    elif any(k in text for k in ["ai", "artificial intelligence", "ذكاء اصطناعي", "llm", "agentic", "neural", "gpu", "cloud", "infra"]):
+        return {"code": "ai", "name": "الذكاء الاصطناعي والبنية التحتية", "badge": "🤖 AI & Tech"}
+    elif any(k in text for k in ["fintech", "payment", "مدفوعات", "bank", "banking", "بنك", "mada", "tamara", "tabby", "wallet", "stc pay", "urpay", "lean"]):
+        return {"code": "fintech", "name": "التقنية المالية FinTech", "badge": "💳 FinTech"}
+    return {"code": "fintech", "name": "التقنية والابتكار", "badge": "⚡ Tech & Growth"}
 
 
 def is_valid_trending_topic(title: str, summary: str) -> bool:
+    """Strictly checks if article belongs to the core technology/financial/real estate domains."""
     combined = f"{title} {summary}".lower()
     if any(bad in combined for bad in DISALLOWED_TOPIC_TERMS):
         return False
-    return any(term in combined for term in SECTOR_RELEVANCE_TERMS)
+    return any(term in combined for term in CORE_SECTOR_KEYWORDS)
 
 
-def get_today_trending_topics(limit: int = 6) -> List[Dict[str, any]]:
+def get_today_trending_topics(limit: int = 12, sector_filter: Optional[str] = None) -> List[Dict[str, any]]:
     """
     Fetches the top unread/fresh articles from regional Saudi & GCC FinTech & PropTech feeds (today),
     extracts smart LinkedIn search URLs, and returns structured topic items for the dashboard.
     Strictly filters out non-industry or geopolitical/military news.
+    Supports filtering by sector_filter ('fintech', 'proptech', 'ai', 'sama').
     """
     articles = fetch_unread_articles(feeds=SAUDI_GCC_TODAY_FEEDS)
     if not articles:
@@ -446,6 +469,10 @@ def get_today_trending_topics(limit: int = 6) -> List[Dict[str, any]]:
         if len(summary) > 280:
             summary = summary[:277] + "..."
 
+        classification = classify_topic_sector(art.title, summary)
+        if sector_filter and sector_filter.lower() != "all" and classification["code"] != sector_filter.lower():
+            continue
+
         smart_kw = extract_smart_linkedin_keywords(art.title, summary)
         kw_key = smart_kw.lower()
         if kw_key in seen_keywords and len(topics) < limit:
@@ -464,9 +491,12 @@ def get_today_trending_topics(limit: int = 6) -> List[Dict[str, any]]:
             "linkedin_search_url": urls["search_url"],
             "linkedin_search_today_url": urls["today_search_url"],
             "summary": summary,
-            "sector": "FinTech & PropTech Saudi & GCC (Today)",
+            "sector": classification["name"],
+            "sector_code": classification["code"],
+            "sector_badge": classification["badge"],
             "post_text": f"{art.title}\n\n{summary}",
             "is_feed_article": True,
+            "is_linkedin_post": False,
         })
         if len(topics) >= limit:
             break
@@ -481,6 +511,10 @@ def get_today_trending_topics(limit: int = 6) -> List[Dict[str, any]]:
                 continue
             seen_titles.add(clean_title.lower())
             summary = (art.summary or art.title).replace("\n", " ").strip()
+            classification = classify_topic_sector(art.title, summary)
+            if sector_filter and sector_filter.lower() != "all" and classification["code"] != sector_filter.lower():
+                continue
+
             smart_kw = extract_smart_linkedin_keywords(art.title, summary)
             urls = build_linkedin_search_urls(smart_kw, title=art.title, source_url=art.link)
             topics.append({
@@ -493,9 +527,12 @@ def get_today_trending_topics(limit: int = 6) -> List[Dict[str, any]]:
                 "linkedin_search_url": urls["search_url"],
                 "linkedin_search_today_url": urls["today_search_url"],
                 "summary": summary,
-                "sector": "FinTech & PropTech Saudi & GCC (Today)",
+                "sector": classification["name"],
+                "sector_code": classification["code"],
+                "sector_badge": classification["badge"],
                 "post_text": f"{art.title}\n\n{summary}",
                 "is_feed_article": True,
+                "is_linkedin_post": False,
             })
             if len(topics) >= limit:
                 break
@@ -677,16 +714,11 @@ def execute_linkedin_comment(
         action_type = "comment"
         public_url = res.get("public_url", f"https://www.linkedin.com/feed/update/{target_urn}")
     else:
-        # Seamlessly publish as an executive perspective post referencing the news/topic on LinkedIn
-        client = LinkedInAPIClient()
-        article_url = target if (target.startswith("http://") or target.startswith("https://")) else None
-        res = client.reshare_post(
-            commentary=comment_text,
-            article_url=article_url,
-            article_title=post_title,
-        )
-        action_type = "perspective_post"
-        public_url = res.get("public_url", "https://www.linkedin.com/feed/")
+        return {
+            "success": False,
+            "error": "لم يتم العثور على رابط منشور صالح في LinkedIn (URN). للتعليق المباشر، يُرجى إدخال رابط منشور حقيقي على LinkedIn (مثل: https://www.linkedin.com/posts/... أو /feed/update/...) أو اختيار أحد منشورات حسابك المنشورة.",
+            "action_type": "invalid_target",
+        }
 
     # Record in history
     settings = load_comment_settings()

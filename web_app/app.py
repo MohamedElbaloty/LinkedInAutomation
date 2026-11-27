@@ -6,6 +6,7 @@ Provides REST APIs for live scheduling, immediate 'Publish Now' testing, and sta
 import asyncio
 import os
 import sqlite3
+import threading
 from contextlib import asynccontextmanager
 from datetime import datetime
 from pathlib import Path
@@ -37,7 +38,12 @@ from config import (
     TELEGRAM_CHAT_ID,
 )
 from fetcher import fetch_unread_articles
-from linkedin_api import LinkedInAPIClient
+from linkedin_api import (
+    LinkedInAPIClient,
+    clear_linkedin_token_state,
+    linkedin_token_problem,
+    probe_linkedin_token,
+)
 from web_app.scheduler import load_schedule_settings, save_schedule_settings, scheduler_service
 
 WEB_DIR = Path(__file__).resolve().parent
@@ -52,6 +58,7 @@ STATIC_DIR.mkdir(parents=True, exist_ok=True)
 async def lifespan(app: FastAPI):
     """Lifecycle manager to start and stop the background scheduler gracefully."""
     print("Starting Autonomous LinkedIn Growth Scheduler...")
+    threading.Thread(target=probe_linkedin_token, name="linkedin-token-probe", daemon=True).start()
     scheduler_service.start()
     yield
     print("Shutting down Scheduler...")
@@ -137,7 +144,8 @@ async def home(request: Request):
     history = get_posted_history(limit=8)
     unread = fetch_unread_articles()[:5]
 
-    is_linkedin_connected = bool(os.getenv("LINKEDIN_ACCESS_TOKEN", "").strip() or LINKEDIN_ACCESS_TOKEN)
+    linkedin_token_expired = bool(linkedin_token_problem())
+    is_linkedin_connected = bool(os.getenv("LINKEDIN_ACCESS_TOKEN", "").strip() or LINKEDIN_ACCESS_TOKEN) and not linkedin_token_expired
     is_telegram_connected = bool(TELEGRAM_BOT_TOKEN and TELEGRAM_CHAT_ID)
     is_railway = bool(os.getenv("RAILWAY_ENVIRONMENT"))
 
@@ -152,6 +160,7 @@ async def home(request: Request):
             "history": history,
             "unread": unread,
             "is_linkedin_connected": is_linkedin_connected,
+            "linkedin_token_expired": linkedin_token_expired,
             "is_telegram_connected": is_telegram_connected,
             "is_railway": is_railway,
             "default_times": DEFAULT_SCHEDULE_TIMES,
@@ -163,7 +172,8 @@ async def home(request: Request):
 async def get_status():
     """Returns current system health, schedule state, and connection status."""
     settings = load_schedule_settings()
-    is_linkedin_connected = bool(os.getenv("LINKEDIN_ACCESS_TOKEN", "").strip() or LINKEDIN_ACCESS_TOKEN)
+    linkedin_problem = linkedin_token_problem()
+    is_linkedin_connected = bool(os.getenv("LINKEDIN_ACCESS_TOKEN", "").strip() or LINKEDIN_ACCESS_TOKEN) and not linkedin_problem
     
     # Check next job execution
     next_run_time = None
@@ -184,6 +194,8 @@ async def get_status():
         "last_run": settings.get("last_run"),
         "is_running_job": scheduler_service.is_running_job,
         "linkedin_connected": is_linkedin_connected,
+        "linkedin_token_expired": bool(linkedin_problem),
+        "linkedin_token_message": linkedin_problem or "",
         "telegram_connected": bool(TELEGRAM_BOT_TOKEN and TELEGRAM_CHAT_ID),
         "railway_mode": bool(os.getenv("RAILWAY_ENVIRONMENT")),
     }
@@ -254,24 +266,55 @@ async def publish_telegram_only():
     return result
 
 
+def persist_env_variable(key: str, value: str) -> None:
+    """Safely updates or appends an environment variable to the root .env file."""
+    env_file = BASE_DIR / ".env"
+    lines = []
+    found = False
+    if env_file.exists():
+        try:
+            with open(env_file, "r", encoding="utf-8") as f:
+                for line in f:
+                    if line.strip().startswith(f"{key}=") or line.strip() == key:
+                        lines.append(f"{key}={value}\n")
+                        found = True
+                    else:
+                        lines.append(line)
+        except Exception as e:
+            print(f"Error reading .env: {e}")
+    if not found:
+        lines.append(f"{key}={value}\n")
+    try:
+        with open(env_file, "w", encoding="utf-8") as f:
+            f.writelines(lines)
+    except Exception as e:
+        print(f"Error writing to .env: {e}")
+
+
 @app.post("/api/save-linkedin-token")
 async def save_linkedin_token(data: TokenUpdateRequest):
-    """Saves LinkedIn OAuth Access Token to environment and config."""
+    """Saves LinkedIn OAuth Access Token to environment, .env file, and tests validity."""
     token = data.access_token.strip()
     if not token:
         raise HTTPException(status_code=400, detail="Token cannot be empty")
 
+    clear_linkedin_token_state()
     os.environ["LINKEDIN_ACCESS_TOKEN"] = token
-    if data.person_urn:
-        os.environ["LINKEDIN_PERSON_URN"] = data.person_urn.strip()
+    persist_env_variable("LINKEDIN_ACCESS_TOKEN", token)
 
     # Test token validity
     try:
         client = LinkedInAPIClient(access_token=token)
         urn = client.fetch_my_profile_urn()
-        return {"success": True, "message": "LinkedIn token verified successfully!", "person_urn": urn}
+        os.environ["LINKEDIN_PERSON_URN"] = urn
+        persist_env_variable("LINKEDIN_PERSON_URN", urn)
+        return {
+            "success": True,
+            "message": "تم التحقق من الـ Token وحفظه بشكل دائم في الإعدادات بنجاح!",
+            "person_urn": urn,
+        }
     except Exception as e:
-        return {"success": False, "error": f"Token validation failed: {str(e)}"}
+        return {"success": False, "error": f"تم حفظ الـ Token، ولكن فشل فحص الاتصال: {str(e)}"}
 
 
 # ---------------------------------------------------------------------------
@@ -339,14 +382,58 @@ async def api_get_latest_post():
     return {"success": False, "post": None}
 
 
+@app.get("/api/comment/real-posts")
+async def api_get_real_posts():
+    """Returns recent real published LinkedIn posts for 1-click test commenting."""
+    from linkedin_api import get_recent_published_linkedin_posts
+    posts = get_recent_published_linkedin_posts(limit=10)
+    return {"success": True, "posts": posts}
+
+
 @app.get("/api/comment/trending-today")
-async def api_get_trending_today():
-    """Returns today's curated FinTech and PropTech topics with smart LinkedIn search links."""
+async def api_get_trending_today(sector: Optional[str] = None):
+    """Returns today's curated FinTech, PropTech, AI and SAMA topics with smart LinkedIn search links."""
     try:
-        topics = get_today_trending_topics(limit=6)
+        topics = get_today_trending_topics(limit=12, sector_filter=sector)
         return {"success": True, "topics": topics}
     except Exception as e:
         return {"success": False, "error": str(e), "topics": []}
+
+
+@app.get("/api/stats")
+async def api_get_stats():
+    """Returns top-level KPIs for the executive dashboard."""
+    settings = load_schedule_settings()
+    comment_settings = load_comment_settings()
+    is_linkedin_connected = bool(os.getenv("LINKEDIN_ACCESS_TOKEN", "").strip() or LINKEDIN_ACCESS_TOKEN)
+
+    total_posted = 0
+    if DB_PATH.exists():
+        try:
+            conn = sqlite3.connect(DB_PATH)
+            c = conn.cursor()
+            c.execute("SELECT count(*) FROM posted_news")
+            total_posted = c.fetchone()[0]
+            conn.close()
+        except Exception:
+            pass
+
+    next_run_time = None
+    jobs = scheduler_service.scheduler.get_jobs()
+    if jobs:
+        upcoming = [j.next_run_time for j in jobs if j.next_run_time]
+        if upcoming:
+            next_run_time = min(upcoming).strftime("%H:%M")
+
+    return {
+        "total_posted": total_posted,
+        "comments_today": comment_settings.get("comments_today", 0),
+        "max_daily_comments": comment_settings.get("max_daily_comments", 4),
+        "is_linkedin_connected": is_linkedin_connected,
+        "scheduler_enabled": settings.get("enabled", True),
+        "next_run": next_run_time or "08:45",
+        "last_run": settings.get("last_run"),
+    }
 
 
 # ---------------------------------------------------------------------------

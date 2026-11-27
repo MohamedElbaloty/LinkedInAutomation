@@ -23,6 +23,7 @@ TELEGRAM_CHAT_ID: str = os.getenv("TELEGRAM_CHAT_ID", "").strip()
 LINKEDIN_CLIENT_ID: str = os.getenv("LINKEDIN_CLIENT_ID", "").strip()
 LINKEDIN_CLIENT_SECRET: str = os.getenv("LINKEDIN_CLIENT_SECRET", "").strip()
 LINKEDIN_ACCESS_TOKEN: str = os.getenv("LINKEDIN_ACCESS_TOKEN", "").strip()
+LINKEDIN_REFRESH_TOKEN: str = os.getenv("LINKEDIN_REFRESH_TOKEN", "").strip()
 LINKEDIN_PERSON_URN: str = os.getenv("LINKEDIN_PERSON_URN", "").strip()
 
 # Gemini & Nano Banana Image Model Configuration
@@ -84,7 +85,7 @@ AI_RSS_FEEDS: List[dict] = [
     },
     {
         "name": "VentureBeat AI",
-        "url": "https://venturebeat.com/category/ai/feed/",
+        "url": "https://feeds.feedburner.com/venturebeat/SZYF",
         "category": "AI Technology",
     },
 ]

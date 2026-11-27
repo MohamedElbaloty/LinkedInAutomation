@@ -4,9 +4,11 @@ Manages strategic LinkedIn organic growth posting windows (08:45, 13:15, 18:45).
 """
 
 import asyncio
+import html
 import json
 import logging
 import os
+import re
 from datetime import datetime
 from pathlib import Path
 from typing import Dict, List, Optional
@@ -55,6 +57,71 @@ def save_schedule_settings(settings: Dict[str, any]) -> None:
         logger.error("Failed to save schedule settings: %s", e)
 
 
+_TG_BOLD_RE = re.compile(r"\*\*(.+?)\*\*", re.DOTALL)
+_TG_MEDIA_TIMEOUTS = {
+    "connect_timeout": 20,
+    "read_timeout": 40,
+    "write_timeout": 90,
+    "pool_timeout": 20,
+}
+
+
+def _render_telegram_html(raw: str) -> str:
+    """Turns balanced **bold** markers into HTML and escapes everything else."""
+    pieces: List[str] = []
+    pos = 0
+    for match in _TG_BOLD_RE.finditer(raw):
+        pieces.append(html.escape(raw[pos:match.start()]))
+        pieces.append("<b>" + html.escape(match.group(1)) + "</b>")
+        pos = match.end()
+    pieces.append(html.escape(raw[pos:]))
+    return "".join(pieces)
+
+
+def _to_telegram_html(text: str, limit: int) -> str:
+    """
+    Builds a Telegram HTML string that fits `limit` characters.
+    Dynamic captions often contain `_`, `*`, or `[` and used to be truncated
+    through an open Markdown entity, which Telegram rejects.
+    """
+    raw = (text or "").strip()
+    if not raw:
+        return ""
+
+    def _render_cut(source: str) -> str:
+        piece = source.rstrip()
+        if piece.count("**") % 2 == 1:
+            cut = piece.rfind("**")
+            piece = piece[:cut].rstrip() if cut >= 0 else piece
+        if piece != raw:
+            piece = piece + "…"
+        return _render_telegram_html(piece)
+
+    rendered = _render_telegram_html(raw)
+    if len(rendered) <= limit:
+        return rendered
+
+    lo, hi = 0, len(raw)
+    best = ""
+    while lo <= hi:
+        mid = (lo + hi) // 2
+        candidate = _render_cut(raw[:mid])
+        if candidate and len(candidate) <= limit:
+            best = candidate
+            lo = mid + 1
+        else:
+            hi = mid - 1
+    return best or "…"
+
+
+def _plain_telegram_text(text: str, limit: int) -> str:
+    """Plain-text fallback with Markdown markers removed so the retry stays readable."""
+    raw = re.sub(r"\*\*(.+?)\*\*", r"\1", (text or "").strip(), flags=re.DOTALL)
+    if len(raw) <= limit:
+        return raw
+    return raw[: max(0, limit - 1)].rstrip() + "…"
+
+
 async def send_telegram_broadcast(
     bot,
     chat_id: str,
@@ -64,23 +131,17 @@ async def send_telegram_broadcast(
 ) -> bool:
     """
     Resilient Telegram publisher supporting native Video, Photo, or Text.
-    Features:
-    - Caption length truncation to <= 1000 characters (safe for Telegram's 1024 limit).
-    - Message length truncation to <= 4000 characters (safe for Telegram's 4096 limit).
-    - Automatic markdown parse fallback: if Telegram raises an entity parse error
-      (e.g. "Can't parse entities: can't find end of the entity starting at byte offset ..."),
-      it immediately catches the error and resends without parse_mode (as plain text).
-    - Native video streaming support for .mp4, .mov, .mkv, .webm.
+    Captions are sent as HTML so unescaped `_`, `*`, and `[` in AI copy
+    cannot open a Markdown entity. Length is measured on the escaped string
+    so a cut never lands inside a tag. If Telegram still rejects the caption,
+    the same upload is retried once as plain text.
     """
     from telegram.constants import ParseMode
 
-    safe_caption = caption.strip() if caption else ""
-    if len(safe_caption) > 1000:
-        safe_caption = safe_caption[:995] + "..."
-
-    safe_text = text.strip() if text else ""
-    if len(safe_text) > 4000:
-        safe_text = safe_text[:3990] + "..."
+    plain_caption = _plain_telegram_text(caption, 1024)
+    html_caption = _to_telegram_html(caption, 1024)
+    plain_text = _plain_telegram_text(text or caption, 4096)
+    html_text = _to_telegram_html(text or caption, 4096)
 
     # Determine media type if file exists
     is_video = False
@@ -97,6 +158,10 @@ async def send_telegram_broadcast(
             elif ext in [".jpg", ".jpeg", ".png", ".webp"]:
                 is_image = True
 
+    def _is_entity_error(exc: Exception) -> bool:
+        err_str = str(exc).lower()
+        return "can't parse entities" in err_str or "can't find end of the entity" in err_str
+
     # 1. Try sending Native Video
     if is_video and resolved_path:
         logger.info("Delivering native video to Telegram: %s", resolved_path.name)
@@ -105,22 +170,23 @@ async def send_telegram_broadcast(
                 await bot.send_video(
                     chat_id=chat_id,
                     video=vf,
-                    caption=safe_caption,
-                    parse_mode=ParseMode.MARKDOWN,
+                    caption=html_caption,
+                    parse_mode=ParseMode.HTML,
                     supports_streaming=True,
+                    **_TG_MEDIA_TIMEOUTS,
                 )
             return True
         except Exception as e:
-            err_str = str(e).lower()
-            if "can't parse entities" in err_str or "entity" in err_str or "parse" in err_str:
-                logger.warning("Telegram video Markdown error (%s). Retrying as plain text...", e)
+            if _is_entity_error(e):
+                logger.warning("Telegram video caption rejected (%s). Retrying as plain text...", e)
                 with open(resolved_path, "rb") as vf:
                     await bot.send_video(
                         chat_id=chat_id,
                         video=vf,
-                        caption=safe_caption,
+                        caption=plain_caption,
                         parse_mode=None,
                         supports_streaming=True,
+                        **_TG_MEDIA_TIMEOUTS,
                     )
                 return True
             logger.warning("Failed sending video to Telegram (%s). Falling back to text/image.", e)
@@ -133,40 +199,39 @@ async def send_telegram_broadcast(
                 await bot.send_photo(
                     chat_id=chat_id,
                     photo=pf,
-                    caption=safe_caption,
-                    parse_mode=ParseMode.MARKDOWN,
+                    caption=html_caption,
+                    parse_mode=ParseMode.HTML,
+                    **_TG_MEDIA_TIMEOUTS,
                 )
             return True
         except Exception as e:
-            err_str = str(e).lower()
-            if "can't parse entities" in err_str or "entity" in err_str or "parse" in err_str:
-                logger.warning("Telegram photo Markdown error (%s). Retrying as plain text...", e)
+            if _is_entity_error(e):
+                logger.warning("Telegram photo caption rejected (%s). Retrying as plain text...", e)
                 with open(resolved_path, "rb") as pf:
                     await bot.send_photo(
                         chat_id=chat_id,
                         photo=pf,
-                        caption=safe_caption,
+                        caption=plain_caption,
                         parse_mode=None,
+                        **_TG_MEDIA_TIMEOUTS,
                     )
                 return True
             logger.warning("Failed sending photo to Telegram (%s). Falling back to text message.", e)
 
     # 3. Text Message Fallback
-    fallback_content = safe_text if safe_text else safe_caption
     try:
         await bot.send_message(
             chat_id=chat_id,
-            text=fallback_content,
-            parse_mode=ParseMode.MARKDOWN,
+            text=html_text,
+            parse_mode=ParseMode.HTML,
         )
         return True
     except Exception as e:
-        err_str = str(e).lower()
-        if "can't parse entities" in err_str or "entity" in err_str or "parse" in err_str:
-            logger.warning("Telegram text Markdown error (%s). Retrying as plain text...", e)
+        if _is_entity_error(e):
+            logger.warning("Telegram text caption rejected (%s). Retrying as plain text...", e)
             await bot.send_message(
                 chat_id=chat_id,
-                text=fallback_content,
+                text=plain_text,
                 parse_mode=None,
             )
             return True

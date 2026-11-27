@@ -12,13 +12,105 @@ import time
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import List, Optional
+from typing import List, Optional, Tuple, Union
 from bs4 import BeautifulSoup
 import feedparser
+import requests
 
 from config import AI_RSS_FEEDS, DB_PATH, MAX_ARTICLE_AGE_HOURS
 
 logger = logging.getLogger(__name__)
+
+# Successful parses are reused briefly so dashboard polls do not re-hit every feed.
+# Failures are cached longer and logged at most once per hour per URL.
+_FEED_CACHE: dict = {}
+_FEED_WARNED_AT: dict = {}
+_FEED_OK_TTL_SECONDS = 10 * 60
+_FEED_FAIL_TTL_SECONDS = 15 * 60
+_FEED_WARN_COOLDOWN_SECONDS = 60 * 60
+_BARE_AMPERSAND_RE = re.compile(
+    r"&(?!(?:amp|lt|gt|quot|apos|#\d+|#x[0-9a-fA-F]+);)"
+)
+
+
+def _warn_feed_once(feed_name: str, feed_url: str, message: str) -> None:
+    """Logs a feed failure at most once per hour. Repeats stay at debug level."""
+    now = time.time()
+    last = _FEED_WARNED_AT.get(feed_url, 0)
+    if now - last < _FEED_WARN_COOLDOWN_SECONDS:
+        logger.debug("Feed %s skipped: %s", feed_name, message)
+        return
+    _FEED_WARNED_AT[feed_url] = now
+    logger.warning("Feed %s skipped: %s", feed_name, message)
+
+
+def _is_html_payload(content: bytes, content_type: str) -> bool:
+    """True when a host returned a web page (bot wall, 429) instead of RSS/Atom."""
+    ctype = (content_type or "").lower()
+    if "html" in ctype and "xml" not in ctype and "rss" not in ctype and "atom" not in ctype:
+        return True
+    head = content.lstrip()[:120].lower()
+    return head.startswith(b"<!doctype html") or head.startswith(b"<html")
+
+
+def _parse_feed_bytes(content: bytes):
+    """Parses feed bytes, then retries once after escaping bare ampersands."""
+    parsed = feedparser.parse(content)
+    if parsed.entries or not parsed.bozo:
+        return parsed
+    try:
+        repaired = _BARE_AMPERSAND_RE.sub("&amp;", content.decode("utf-8", errors="replace"))
+        repaired_parsed = feedparser.parse(repaired)
+        if repaired_parsed.entries:
+            return repaired_parsed
+    except Exception:
+        pass
+    return parsed
+
+
+def load_parsed_feed(feed_url: str) -> Tuple[str, Union[object, str]]:
+    """
+    Downloads one feed and returns ("ok", parsed) or ("fail", reason).
+    HTML checkpoints and HTTP errors are not passed to the XML parser.
+    """
+    now = time.time()
+    cached = _FEED_CACHE.get(feed_url)
+    if cached:
+        cached_at, kind, payload = cached
+        ttl = _FEED_OK_TTL_SECONDS if kind == "ok" else _FEED_FAIL_TTL_SECONDS
+        if now - cached_at < ttl:
+            return kind, payload
+
+    headers = {
+        "User-Agent": (
+            "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
+            "AppleWebKit/537.36 (KHTML, like Gecko) Chrome/122.0.0.0 Safari/537.36"
+        ),
+        "Accept": "application/rss+xml, application/atom+xml, application/xml, text/xml;q=0.9, */*;q=0.8",
+    }
+    try:
+        resp = requests.get(feed_url, headers=headers, timeout=20, allow_redirects=True)
+    except requests.RequestException as exc:
+        message = f"request failed ({exc.__class__.__name__})"
+        _FEED_CACHE[feed_url] = (now, "fail", message)
+        return "fail", message
+
+    content = resp.content or b""
+    content_type = resp.headers.get("Content-Type", "")
+    if resp.status_code >= 400 or _is_html_payload(content, content_type):
+        message = f"HTTP {resp.status_code} returned HTML instead of a feed"
+        _FEED_CACHE[feed_url] = (now, "fail", message)
+        return "fail", message
+
+    parsed = _parse_feed_bytes(content)
+    if getattr(parsed, "bozo", False) and not parsed.entries:
+        message = str(parsed.bozo_exception)
+        _FEED_CACHE[feed_url] = (now, "fail", message)
+        return "fail", message
+
+    _FEED_CACHE[feed_url] = (now, "ok", parsed)
+    return "ok", parsed
+
 
 # Keywords for detecting and scoring high-impact AI topics
 AI_KEYWORDS = [
@@ -342,10 +434,11 @@ def fetch_unread_articles(feeds: Optional[List[dict]] = None, db_path: Path = DB
         logger.info("Parsing feed: %s (%s)", feed_name, feed_url)
 
         try:
-            parsed = feedparser.parse(feed_url)
-            if parsed.bozo and not parsed.entries:
-                logger.warning("Feedparser warning for %s: %s", feed_name, parsed.bozo_exception)
+            kind, payload = load_parsed_feed(feed_url)
+            if kind != "ok":
+                _warn_feed_once(feed_name, feed_url, str(payload))
                 continue
+            parsed = payload
 
             for entry in parsed.entries:
                 title = clean_html(getattr(entry, "title", "")).strip()

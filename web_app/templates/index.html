@@ -3,8 +3,8 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>منصة نمو لينكد إن المؤتمتة | LinkedIn AI Growth Hub</title>
-    <!-- Modern Typography -->
+    <title>منصة نمو لينكد إن والتعليق الذكي | LinkedIn AI Growth Studio</title>
+    <!-- Modern Typography: Tajawal (Arabic) + Outfit (Latin) -->
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=Outfit:wght@400;500;600;700;800&family=Tajawal:wght@400;500;700;800&display=swap" rel="stylesheet">
@@ -17,398 +17,625 @@
     <div class="glow-orb orb-2"></div>
 
     <div class="app-container">
-        <!-- Top Navigation Header -->
+        <!-- Top Executive Header -->
         <header class="app-header">
             <div class="brand-area">
                 <div class="brand-logo">
                     <span class="logo-icon">⚡</span>
                 </div>
                 <div class="brand-text">
-                    <h1 class="brand-title">LinkedIn AI Growth Hub</h1>
-                    <p class="brand-subtitle">نظام الأتمتة السحابي والنمو الأورجانيك لصنّاع المحتوى التقني</p>
+                    <h1 class="brand-title">LinkedIn AI Growth & Commenting Studio</h1>
+                    <p class="brand-subtitle">
+                        منصة الأتمتة الذكية والتعليق التنفيذي المباشر • <strong>Mohamed Elbaloty (CTO @ Sahalat)</strong>
+                    </p>
                 </div>
             </div>
 
-            <!-- System Health Badges -->
+            <!-- Header Status Badges -->
             <div class="status-badges">
-                <div class="status-badge {{ 'badge-success' if is_linkedin_connected else 'badge-warning' }}" id="linkedin-status-badge">
+                <div class="status-badge {{ 'badge-danger' if linkedin_token_expired else ('badge-success' if is_linkedin_connected else 'badge-warning') }}" id="linkedin-status-badge" onclick="switchMainTab('tab-settings')" style="cursor: pointer;" title="انقر لإدارة ربط حساب LinkedIn والـ Token">
                     <span class="dot"></span>
-                    <span class="badge-label">{{ 'LinkedIn API: متصل وآمن' if is_linkedin_connected else 'LinkedIn: يتطلب الربط' }}</span>
+                    <span class="badge-label" id="linkedin-status-label">{% if linkedin_token_expired %}LinkedIn: التوكن منتهي{% elif is_linkedin_connected %}LinkedIn API: متصل وآمن{% else %}LinkedIn: يتطلب إدخال الـ Token{% endif %}</span>
                 </div>
                 <div class="status-badge badge-success">
                     <span class="dot"></span>
-                    <span class="badge-label">Telegram Sync: نشط</span>
+                    <span class="badge-label">Telegram Sync: نشط 🟢</span>
                 </div>
                 <div class="status-badge {{ 'badge-cloud' if is_railway else 'badge-local' }}">
                     <span class="dot"></span>
-                    <span class="badge-label">{{ 'سيرفر Railway: أونلاين 24/7' if is_railway else 'بيئة العمل: Local Host' }}</span>
+                    <span class="badge-label">{{ 'سيرفر Railway: سحابي 24/7' if is_railway else 'بيئة العمل: Local Engine' }}</span>
                 </div>
             </div>
         </header>
 
-        <!-- Hero Actions Bar -->
-        <section class="hero-actions-card">
-            <div class="hero-content">
-                <div class="hero-text">
-                    <div class="tag-pill">🚀 استراتيجية النمو الأورجانيك الفعالة</div>
-                    <h2 class="hero-title">نشر تلقائي مجدول بدون أي تدخل يدوي</h2>
-                    <p class="hero-desc">
-                        يقوم النظام برصد أحدث اختراقات الذكاء الاصطناعي وقطاعي التقنية المالية (FinTech) والتقنية العقارية (PropTech) في السعودية والخليج، صياغة منشورات احترافية مع شارة الهوية الشخصية، ونشرها في مواعيد ذروة التفاعل.
-                    </p>
+        <!-- KPI Metrics Ribbon -->
+        <section class="kpi-ribbon">
+            <div class="kpi-card">
+                <div class="kpi-icon icon-blue">📊</div>
+                <div class="kpi-content">
+                    <span class="kpi-label">إجمالي المنشورات المنشورة</span>
+                    <span class="kpi-val" id="kpi-total-posted">--</span>
                 </div>
-                <div class="hero-cta">
-                    <div class="hero-cta-buttons">
-                        <button class="btn btn-primary btn-glow" id="btn-publish-now" onclick="triggerPublishNow()">
-                            <span class="btn-icon">⚡</span>
-                            <span class="btn-text">نشر الآن على LinkedIn</span>
-                        </button>
-                        <button class="btn btn-telegram btn-glow" id="btn-publish-telegram" onclick="triggerPublishTelegram()">
-                            <span class="btn-icon">✈️</span>
-                            <span class="btn-text">نشر الآن على Telegram</span>
-                        </button>
-                    </div>
-                    <p class="cta-hint">يختبر الدورة الكاملة: جلب الخبر الخليجي/العالمي + تصميم الإنفوجرافيك + النشر الفوري</p>
-                </div>
+                <span class="kpi-pill pill-blue">سجل دائم ✓</span>
             </div>
 
-            <!-- Live Publishing Progress State (Hidden by default) -->
-            <div class="publish-progress-box" id="publish-progress-box" style="display: none;">
-                <div class="progress-header">
-                    <div class="spinner"></div>
-                    <span class="progress-title" id="progress-status-text">جاري فحص الخلاصات وجلب أحدث اختراق تقني...</span>
+            <div class="kpi-card">
+                <div class="kpi-icon icon-emerald">💬</div>
+                <div class="kpi-content">
+                    <span class="kpi-label">تعليقات اليوم (Safety Cap)</span>
+                    <span class="kpi-val" id="kpi-comments-today">{{ comment_settings.comments_today or 0 }} / {{ comment_settings.max_daily_comments or 4 }}</span>
                 </div>
-                <div class="progress-bar-container">
-                    <div class="progress-bar-fill" id="progress-bar-fill"></div>
-                </div>
-                <div class="progress-steps">
-                    <span class="step active" id="step-1">1. جلب الخبر</span>
-                    <span class="step" id="step-2">2. الصياغة والتحليل</span>
-                    <span class="step" id="step-3">3. تصميم بطاقة الخبر</span>
-                    <span class="step" id="step-4">4. النشر والتوزيع</span>
-                </div>
+                <span class="kpi-pill pill-green">أمان 100%</span>
             </div>
 
-            <!-- Success Alert Banner -->
-            <div class="result-alert-box" id="result-alert-box" style="display: none;"></div>
+            <div class="kpi-card">
+                <div class="kpi-icon icon-purple">⏱️</div>
+                <div class="kpi-content">
+                    <span class="kpi-label">الموعد المجدول القادم</span>
+                    <span class="kpi-val" id="kpi-next-slot">جاري الحساب...</span>
+                </div>
+                <span class="kpi-pill pill-purple">تلقائي</span>
+            </div>
+
+            <div class="kpi-card">
+                <div class="kpi-icon icon-amber">🛡️</div>
+                <div class="kpi-content">
+                    <span class="kpi-label">مستوى حماية الحساب</span>
+                    <span class="kpi-val">Zero Ban</span>
+                </div>
+                <span class="kpi-pill pill-amber">Official REST API</span>
+            </div>
         </section>
 
-        <!-- LinkedIn Organic Engagement & Authentic Commenting Section -->
-        <section class="comment-engine-card glass-card" id="comment-engine-section">
-            <div class="comment-engine-header">
-                <div class="card-title-group">
-                    <span class="card-icon" style="background: rgba(16, 185, 129, 0.15); color: #10b981;">💬</span>
-                    <div>
-                        <h3 class="card-title" style="display: flex; align-items: center; gap: 10px; flex-wrap: wrap;">
-                            محرك التعليق والتفاعل الذكي على LinkedIn (Profile Visibility Booster)
-                            <span class="tag-pill" style="font-size: 11px; padding: 2px 8px; background: rgba(16, 185, 129, 0.15); color: #10b981; border: 1px solid rgba(16, 185, 129, 0.3);">
-                                🛡️ أسلوب تنفيذي أصيل • Zero AI Cliches
-                            </span>
-                        </h3>
-                        <p class="card-desc" style="margin-top: 4px; margin-bottom: 0;">
-                            يعلق باسمك <strong>Mohamed Elbaloty (CTO @ Sahalat)</strong> على منشورات رواد الأعمال والشركات في التقنية المالية (FinTech)، التقنية العقارية (PropTech)، والذكاء الاصطناعي في السعودية والخليج لرفع نسبة مشاهدات وتفاعل حسابك.
+        <!-- Main Dashboard Navigation Tabs (Organized Architecture) -->
+        <nav class="main-tabs-nav">
+            <button type="button" class="main-tab-btn active" id="btn-tab-overview" onclick="switchMainTab('tab-overview')">
+                <span class="tab-icon">📊</span>
+                <span class="tab-title">لوحة المؤشرات والنشر السريع</span>
+            </button>
+            <button type="button" class="main-tab-btn" id="btn-tab-comment" onclick="switchMainTab('tab-comment')">
+                <span class="tab-icon">💬</span>
+                <span class="tab-title">مركز التعليق المباشر (Manual & AI)</span>
+                <span class="tab-badge" id="tab-badge-posts-count">جديد</span>
+            </button>
+            <button type="button" class="main-tab-btn" id="btn-tab-radar" onclick="switchMainTab('tab-radar')">
+                <span class="tab-icon">📰</span>
+                <span class="tab-title">رادار قطاعات FinTech & PropTech</span>
+                <span class="tab-badge">اليوم</span>
+            </button>
+            <button type="button" class="main-tab-btn" id="btn-tab-settings" onclick="switchMainTab('tab-settings')">
+                <span class="tab-icon">⚙️</span>
+                <span class="tab-title">الجدولة وأمان الحساب</span>
+            </button>
+        </nav>
+
+        <!-- ================================================================= -->
+        <!-- TAB 1: OVERVIEW & QUICK ACTIONS                                   -->
+        <!-- ================================================================= -->
+        <div class="tab-pane active" id="tab-overview">
+            <!-- Hero Auto-Publish Card -->
+            <section class="hero-actions-card">
+                <div class="hero-content">
+                    <div class="hero-text">
+                        <div class="tag-pill">🚀 استراتيجية النمو الأورجانيك المبرمجة</div>
+                        <h2 class="hero-title">نشر مقالات معمارية وإنفوجرافيك عالي الدقة</h2>
+                        <p class="hero-desc">
+                            يرصد النظام أحدث اختراقات التقنية المالية (FinTech) والتقنية العقارية (PropTech) والذكاء الاصطناعي (AI) في السعودية والخليج، ويقوم بصياغة تحليل معماري احترافي وتصميم بطاقة بصرية بشارة توقيعك الشخصي، ثم النشر التلقائي.
                         </p>
                     </div>
-                </div>
-
-                <!-- Autonomous Status & Toggle -->
-                <div class="comment-auto-toggle-box">
-                    <span class="auto-status-indicator {{ 'active' if comment_settings.auto_comment_enabled else '' }}" id="auto-comment-status-text">
-                        {{ 'التعليق الآلي: نشط 🟢' if comment_settings.auto_comment_enabled else 'التعليق الآلي: بانتظار تأكيدك ⚪' }}
-                    </span>
-                    <label class="toggle-switch" title="تفعيل أو إيقاف التعليق التلقائي المجدول">
-                        <input type="checkbox" id="auto-comment-toggle" {{ 'checked' if comment_settings.auto_comment_enabled else '' }} onchange="toggleAutoComment(this)">
-                        <span class="slider"></span>
-                    </label>
-                </div>
-            </div>
-
-            <!-- Engagement Mode Selector Tabs (Comment vs Reshare) -->
-            <div class="engagement-tabs">
-                <button type="button" class="engagement-tab-btn active" id="tab-mode-comment" onclick="switchEngagementMode('comment')">
-                    <span>💬 تعليق تنفيذي (Direct Comment)</span>
-                </button>
-                <button type="button" class="engagement-tab-btn" id="tab-mode-reshare" onclick="switchEngagementMode('reshare')">
-                    <span>🚀 إعادة مشاركة وتحليل تريند (Quote Repost)</span>
-                </button>
-            </div>
-
-            <!-- Input / Action Row -->
-            <div class="comment-action-row">
-                <div class="comment-input-wrapper">
-                    <span class="input-icon" id="input-mode-icon">🔗</span>
-                    <input type="text" id="target-post-url-input" class="input-text" placeholder="ضع رابط أي منشور (عربي أو إنجليزي) ترغب بالتعليق عليه، أو اتركه فارغاً لاستكشاف أخبار اليوم..." dir="ltr">
-                </div>
-                <div class="comment-btn-group">
-                    <button class="btn btn-primary btn-glow" id="btn-draft-comment" onclick="triggerEngagementAction()">
-                        <span class="btn-icon" id="btn-draft-icon">⚡</span>
-                        <span class="btn-text" id="btn-draft-text">اختبار تعليق على خبر / منشور (اليوم)</span>
-                    </button>
-                </div>
-            </div>
-
-            <!-- Quick Action Helpers -->
-            <div class="comment-quick-actions" id="comment-quick-actions">
-                <span class="quick-actions-label">⚡ استكشاف منشورات اليوم على LinkedIn:</span>
-                <button type="button" class="btn-chip" onclick="openTrendingLinkedInSearch('fintech')">
-                    🇸🇦 نقاشات FinTech السعودية (الأحدث) ↗️
-                </button>
-                <button type="button" class="btn-chip" onclick="openTrendingLinkedInSearch('proptech')">
-                    🏢 نقاشات PropTech السعودية (الأحدث) ↗️
-                </button>
-                <button type="button" class="btn-chip" onclick="openTrendingLinkedInSearch('roshn')">
-                    ⚡ نقاشات مشاريع روشن ROSHN ↗️
-                </button>
-                <button type="button" class="btn-chip" onclick="openTrendingLinkedInSearch('sama')">
-                    🏛️ نقاشات SAMA والمصرفية المفتوحة ↗️
-                </button>
-                <button type="button" class="btn-chip" id="btn-chip-my-post" onclick="quickFillMyLatestPost()" style="display: none;">
-                    📌 تجربة التعليق على آخر منشور في حسابك
-                </button>
-            </div>
-
-            <!-- Curated Today's FinTech & PropTech Topics List -->
-            <div class="trending-today-section" id="trending-today-section" style="display: none;">
-                <div class="trending-today-title">
-                    <span>🔥 أحدث موضوعات ونقاشات FinTech & PropTech اليوم في المملكة والخليج (اختر للتعليق أو إعادة المشاركة):</span>
-                    <button type="button" class="btn-refresh-today" id="btn-refresh-today" onclick="refreshTodayTrendingTopics()" title="تحديث أحدث أخبار ونقاشات اليوم حياً">
-                        <span class="refresh-icon">🔄</span>
-                        <span>تحديث الأخبار الآن</span>
-                    </button>
-                </div>
-                <div class="trending-today-grid" id="trending-today-grid"></div>
-            </div>
-
-            <!-- Comment Progress / Loading Spinner -->
-            <div class="comment-loading-box" id="comment-loading-box" style="display: none;">
-                <div class="spinner"></div>
-                <span class="loading-text" id="comment-loading-text">جاري فهم المنشور وتوليد تحليل تنفيذي احترافي بالإنجليزية (CTO Executive Perspective)...</span>
-            </div>
-
-            <!-- Interactive Engagement Review Box (Shown when drafted) -->
-            <div class="comment-review-box" id="comment-review-box" style="display: none;">
-                <div class="review-header">
-                    <div class="post-preview-info">
-                        <div class="target-meta-top">
-                            <span class="target-tag" id="review-target-type-tag">📌 المنشور المستهدف:</span>
-                            <span class="target-urn-badge" id="review-target-urn">urn:li:activity:...</span>
+                    <div class="hero-cta">
+                        <div class="hero-cta-buttons">
+                            <button class="btn btn-primary btn-glow" id="btn-publish-now" onclick="triggerPublishNow()">
+                                <span class="btn-icon">⚡</span>
+                                <span class="btn-text">نشر الآن على LinkedIn</span>
+                            </button>
+                            <button class="btn btn-telegram btn-glow" id="btn-publish-telegram" onclick="triggerPublishTelegram()">
+                                <span class="btn-icon">✈️</span>
+                                <span class="btn-text">نشر الآن على Telegram</span>
+                            </button>
                         </div>
-                        <h4 class="target-title" id="review-target-title">عنوان المنشور</h4>
-                        
-                        <div class="target-links-row" id="review-target-links">
-                            <!-- External News Source Link (Direct link to original article) -->
-                            <a href="#" target="_blank" class="link-external link-source" id="review-source-link" style="display: none;">
-                                <span>📰 فتح الخبر الأصلي مباشرة (موقع المصدر) ↗️</span>
-                            </a>
-                            <!-- Direct LinkedIn Link (Always points to LinkedIn) -->
-                            <a href="#" target="_blank" class="link-external link-linkedin" id="review-linkedin-link">
-                                <span id="review-linkedin-link-text">🔗 فتح المنشور على LinkedIn في تبويب جديد ↗️</span>
-                            </a>
-                            <!-- Strict Past-24h Filter Link -->
-                            <a href="#" target="_blank" class="link-external link-today" id="review-linkedin-today-link" style="display: none;">
-                                <span>⏱️ تصفية منشورات الـ 24 ساعة الماضية فقط (Past 24h) ↗️</span>
-                            </a>
-                            <!-- Targeted Search Keyword Badge -->
-                            <span class="badge-search-kw" id="review-search-keyword-badge" style="display: none;">
-                                🏷️ موضوع البحث: <strong id="review-search-keyword-val">FinTech</strong>
-                            </span>
-                        </div>
+                        <p class="cta-hint">دورة متكاملة: فحص الخلاصات + الصياغة بالذكاء الاصطناعي + تصميم الإنفوجرافيك + النشر المباشر</p>
+                    </div>
+                </div>
 
-                        <!-- Guidance Notice when target is a news topic -->
-                        <div class="comment-guidance-box" id="review-comment-guidance" style="display: none;">
-                            <span class="guidance-icon">💡</span>
-                            <div class="guidance-content" id="review-guidance-content">
-                                <strong>توضيح بخصوص النشر:</strong> هذا الموضوع تم استكشافه من أحدث أخبار اليوم وتوليد صياغة CTO احترافية عليه بالإنجليزية.
-                                يمكنك تعديل النص ومراجعته بالأسفل، ثم نشره فوراً على لينكد إن بنقرة واحدة!
+                <!-- Live Publishing Progress State -->
+                <div class="publish-progress-box" id="publish-progress-box" style="display: none;">
+                    <div class="progress-header">
+                        <div class="spinner"></div>
+                        <span class="progress-title" id="progress-status-text">جاري فحص الخلاصات وجلب أحدث خبر قطاعي...</span>
+                    </div>
+                    <div class="progress-bar-container">
+                        <div class="progress-bar-fill" id="progress-bar-fill"></div>
+                    </div>
+                    <div class="progress-steps">
+                        <span class="step active" id="step-1">1. جلب الخبر</span>
+                        <span class="step" id="step-2">2. الصياغة والتحليل</span>
+                        <span class="step" id="step-3">3. تصميم بطاقة الخبر</span>
+                        <span class="step" id="step-4">4. النشر على LinkedIn</span>
+                    </div>
+                </div>
+
+                <!-- Alert Banner -->
+                <div class="result-alert-box" id="result-alert-box" style="display: none;"></div>
+            </section>
+
+            <!-- Two-Column Overview Grid -->
+            <div class="dashboard-grid">
+                <!-- Left: Prepared News Queue -->
+                <div class="grid-column">
+                    <div class="card glass-card">
+                        <div class="card-header">
+                            <div class="card-title-group">
+                                <span class="card-icon">📰</span>
+                                <div>
+                                    <h3 class="card-title">قائمة الأخبار الجاهزة للنشر القادم</h3>
+                                    <p class="card-desc">مقالات غير مقروءة تم تصفيتها بعناية من الخلاصات الموثوقة</p>
+                                </div>
                             </div>
+                            <button class="btn-icon-action" onclick="refreshQueue()" title="تحديث الأخبار">🔄</button>
                         </div>
-                    </div>
-                </div>
 
-                <div class="review-body">
-                    <div class="comment-field-header">
-                        <span class="comment-label" id="review-field-label">
-                            ✍️ نص التعليق المقترح بالإنجليزية (Executive English CTO Comment):
-                        </span>
-                        <div class="comment-badges">
-                            <span class="badge-pill">👤 Mohamed Elbaloty (CTO @ Sahalat)</span>
-                            <span class="badge-pill pill-blue" id="review-badge-mode">🇬🇧 Executive English</span>
-                            <span class="badge-pill pill-green">🛡️ 100% Anti-AI Persona</span>
-                        </div>
-                    </div>
-                    <textarea id="review-comment-textarea" class="comment-textarea" rows="6" dir="ltr" style="text-align: left; font-family: var(--font-latin); font-size: 14px; line-height: 1.6;"></textarea>
-                </div>
-
-                <div class="review-actions">
-                    <button class="btn btn-publish-comment btn-glow" id="btn-publish-comment" onclick="triggerEngagementPublish()">
-                        <span class="btn-icon" id="btn-publish-icon">💬</span>
-                        <span class="btn-text" id="btn-publish-text">علق الآن على LinkedIn</span>
-                    </button>
-                    <button class="btn btn-secondary" onclick="triggerEngagementAction()">
-                        <span>🔄 توليد صياغة أخرى</span>
-                    </button>
-                </div>
-            </div>
-
-            <!-- Comment Success / Error Alert Box -->
-            <div class="comment-alert-box" id="comment-alert-box" style="display: none;"></div>
-        </section>
-
-        <!-- Main Dashboard Grid -->
-        <div class="dashboard-grid">
-            <!-- Left Column: Scheduling & Strategy -->
-            <div class="grid-column">
-                <!-- Strategic Schedule Card -->
-                <div class="card glass-card">
-                    <div class="card-header">
-                        <div class="card-title-group">
-                            <span class="card-icon">⏱️</span>
-                            <h3 class="card-title">مواعيد النشر المجدولة (Organic Growth Slots)</h3>
-                        </div>
-                        <div class="switch-container">
-                            <label class="toggle-switch">
-                                <input type="checkbox" id="scheduler-toggle" {{ 'checked' if settings.enabled else '' }} onchange="toggleScheduler(this)">
-                                <span class="slider"></span>
-                            </label>
-                        </div>
-                    </div>
-
-                    <p class="card-desc">
-                        الأوقات الذهبية الثلاثة المبرمجة تضمن وصول منشوراتك لأكبر عدد من المتابعين والمهندسين أثناء تصفحهم النشط:
-                    </p>
-
-                    <!-- Strategic Preset Buttons -->
-                    <div class="strategy-presets">
-                        <div class="preset-pill active" onclick="applyGrowthStrategy()">
-                            <span class="preset-name">🏆 استراتيجية النمو الثلاثية</span>
-                            <span class="preset-times">08:45 • 13:15 • 18:45</span>
-                        </div>
-                    </div>
-
-                    <!-- Active Time Slots Chips -->
-                    <div class="time-slots-container" id="time-slots-container">
-                        {% for t in settings.times %}
-                        <div class="time-chip" data-time="{{ t }}">
-                            <span class="time-value">{{ t }}</span>
-                            <button class="chip-remove" onclick="removeTimeSlot('{{ t }}')">×</button>
-                        </div>
-                        {% endfor %}
-                    </div>
-
-                    <!-- Add New Slot Form -->
-                    <div class="add-slot-row">
-                        <input type="time" id="new-slot-input" class="input-time" value="09:00">
-                        <button class="btn btn-secondary" onclick="addTimeSlot()">
-                            <span>+ إضافة موعد نشر</span>
-                        </button>
-                    </div>
-
-                    <div class="schedule-summary-box">
-                        <div class="summary-item">
-                            <span class="label">الموعد القادم للنشر:</span>
-                            <span class="value" id="next-run-display">جاري الحساب...</span>
-                        </div>
-                        <div class="summary-item">
-                            <span class="label">آخر منشور آلي:</span>
-                            <span class="value" id="last-run-display">{{ settings.last_run or 'لم يتم النشر بعد' }}</span>
-                        </div>
-                    </div>
-                </div>
-
-                <!-- LinkedIn Account Safety Card -->
-                <div class="card glass-card">
-                    <div class="card-header">
-                        <div class="card-title-group">
-                            <span class="card-icon">🛡️</span>
-                            <h3 class="card-title">أمان الحساب وضمان عدم الحظر (Zero Ban Risk)</h3>
-                        </div>
-                    </div>
-                    <div class="security-info-box">
-                        <div class="sec-item">
-                            <span class="sec-check">✓</span>
-                            <div class="sec-text">
-                                <strong>Official LinkedIn Community Management API:</strong>
-                                <p>يتم النشر عبر واجهة LinkedIn REST الرسمية؛ لا خطر إطلاقاً من كشف الـ IP السحابي لـ Railway.</p>
+                        <div class="news-queue-list" id="news-queue-list">
+                            {% for item in unread %}
+                            <div class="queue-item">
+                                <div class="queue-meta">
+                                    <span class="queue-source">{{ item.source }}</span>
+                                    <span class="queue-score">🎯 نقاط الأهمية: {{ item.relevance_score }}</span>
+                                </div>
+                                <h4 class="queue-title">{{ item.title }}</h4>
                             </div>
+                            {% else %}
+                            <div class="empty-state">لا توجد مقالات غير مقروءة حالياً في الخلاصات.</div>
+                            {% endfor %}
                         </div>
-                        <div class="sec-item">
-                            <span class="sec-check">✓</span>
-                            <div class="sec-text">
-                                <strong>Smart Frequency Caps:</strong>
-                                <p>الالتزام بـ 2 إلى 3 منشورات نوعية يومياً كحد أقصى لحماية موثوقية الحساب وزيادة الوصول.</p>
-                            </div>
-                        </div>
-                    </div>
-
-                    <!-- Token Config Accordion -->
-                    <div class="token-settings-block">
-                        <details class="token-details">
-                            <summary class="token-summary">⚙️ إعدادات ربط حساب LinkedIn (Access Token)</summary>
-                            <div class="token-form">
-                                <p class="token-help">أدخل الـ Access Token الرسمي الخاص بتطبيقك في LinkedIn Developer Portal:</p>
-                                <input type="password" id="linkedin-token-input" class="input-text" placeholder="AQV_... (OAuth Access Token)">
-                                <button class="btn btn-secondary" onclick="saveLinkedInToken()">حفظ وتأكيد الاتصال</button>
-                            </div>
-                        </details>
-                    </div>
-                </div>
-            </div>
-
-            <!-- Right Column: Live Queue & History -->
-            <div class="grid-column">
-                <!-- Live Queue Preview Card -->
-                <div class="card glass-card">
-                    <div class="card-header">
-                        <div class="card-title-group">
-                            <span class="card-icon">📰</span>
-                            <h3 class="card-title">قائمة الأخبار التقنية الجاهزة للنشر القادم</h3>
-                        </div>
-                        <button class="btn-refresh" onclick="refreshQueue()" title="تحديث الأخبار">🔄</button>
-                    </div>
-
-                    <div class="news-queue-list" id="news-queue-list">
-                        {% for item in unread %}
-                        <div class="queue-item">
-                            <div class="queue-meta">
-                                <span class="queue-source">{{ item.source }}</span>
-                                <span class="queue-score">🎯 نقاط الأهمية: {{ item.relevance_score }}</span>
-                            </div>
-                            <h4 class="queue-title">{{ item.title }}</h4>
-                        </div>
-                        {% else %}
-                        <div class="empty-state">لا توجد مقالات غير مقروءة حالياً في الخلاصات.</div>
-                        {% endfor %}
                     </div>
                 </div>
 
-                <!-- Published History Archive -->
-                <div class="card glass-card">
-                    <div class="card-header">
-                        <div class="card-title-group">
-                            <span class="card-icon">📜</span>
-                            <h3 class="card-title">سجل المنشورات المنشورة حديثاً</h3>
-                        </div>
-                    </div>
-
-                    <div class="history-list" id="history-list">
-                        {% for post in history %}
-                        <div class="history-item">
-                            <div class="history-badge">تم النشر ✓</div>
-                            <div class="history-content">
-                                <h4 class="history-title">{{ post.title }}</h4>
-                                <span class="history-date">📅 {{ post.published_at }}</span>
+                <!-- Right: Recent Published History Archive -->
+                <div class="grid-column">
+                    <div class="card glass-card">
+                        <div class="card-header">
+                            <div class="card-title-group">
+                                <span class="card-icon">📜</span>
+                                <div>
+                                    <h3 class="card-title">سجل المنشورات المنشورة حديثاً</h3>
+                                    <p class="card-desc">المنشورات التي تم إرسالها بنجاح إلى حسابك في LinkedIn وتيليجرام</p>
+                                </div>
                             </div>
+                            <button class="btn-icon-action" onclick="refreshHistory()" title="تحديث السجل">🔄</button>
                         </div>
-                        {% else %}
-                        <div class="empty-state">لم يتم تسجيل منشورات سابقة بعد. اضغط "نشر الآن" لبدء النشر الأول!</div>
-                        {% endfor %}
+
+                        <div class="history-list" id="history-list">
+                            {% for post in history %}
+                            <div class="history-item">
+                                <div class="history-badge">تم النشر ✓</div>
+                                <div class="history-content">
+                                    <h4 class="history-title">{{ post.title }}</h4>
+                                    <div class="history-footer">
+                                        <span class="history-date">📅 {{ post.published_at }}</span>
+                                        <button type="button" class="btn-history-test" onclick="loadPostForComment('{{ post.title | replace("'", "\\'") }}', '{{ post.id }}')" title="سيفتح LinkedIn لتنسخ رابط المنشور ثم تلصقه في مركز التعليق">
+                                            💬 علق على هذا المنشور ↗️
+                                        </button>
+                                    </div>
+                                </div>
+                            </div>
+                            {% else %}
+                            <div class="empty-state">لم يتم تسجيل منشورات سابقة بعد. اضغط "نشر الآن" لبدء النشر الأول!</div>
+                            {% endfor %}
+                        </div>
                     </div>
                 </div>
             </div>
         </div>
 
+        <!-- ================================================================= -->
+        <!-- TAB 2: LIVE LINKEDIN POST COMMENTER (MANUAL & AI)                 -->
+        <!-- ================================================================= -->
+        <div class="tab-pane" id="tab-comment">
+            <!-- Studio Card -->
+            <section class="comment-studio-card glass-card">
+                <!-- Header with Autonomous Mode Toggle -->
+                <div class="comment-studio-header">
+                    <div class="card-title-group">
+                        <span class="card-icon icon-emerald">💬</span>
+                        <div>
+                            <h3 class="card-title">
+                                مركز التعليق الذكي والتفاعل المباشر على LinkedIn
+                                <span class="tag-pill pill-green">🛡️ أسلوب تنفيذي أصيل • Anti-AI Persona</span>
+                            </h3>
+                            <p class="card-desc">
+                                علق بأسلوبك الشخصي أو بصياغة CTO تنفيذية متقدمة باسم <strong>Mohamed Elbaloty (CTO @ Sahalat)</strong> على أي منشور على لينكد إن لرفع التفاعل والوصول.
+                            </p>
+                        </div>
+                    </div>
+
+                    <!-- Autonomous Toggle Box -->
+                    <div class="comment-auto-toggle-box">
+                        <span class="auto-status-indicator {{ 'active' if comment_settings.auto_comment_enabled else '' }}" id="auto-comment-status-text">
+                            {{ 'التعليق الآلي: نشط 🟢' if comment_settings.auto_comment_enabled else 'التعليق الآلي: بانتظار تأكيدك ⚪' }}
+                        </span>
+                        <label class="toggle-switch" title="تفعيل أو إيقاف التعليق التلقائي المجدول">
+                            <input type="checkbox" id="auto-comment-toggle" {{ 'checked' if comment_settings.auto_comment_enabled else '' }} onchange="toggleAutoComment(this)">
+                            <span class="slider"></span>
+                        </label>
+                    </div>
+                </div>
+
+                <!-- Step 1: Target Post Selector -->
+                <div class="comment-step-box">
+                    <div class="step-badge-label">
+                        <span class="step-num">1</span>
+                        <span class="step-label-text">تحديد المنشور المستهدف على LinkedIn (Target Post)</span>
+                    </div>
+
+                    <!-- Source Selector Chips -->
+                    <div class="source-selector-bar">
+                        <button type="button" class="source-chip active" id="chip-src-url" onclick="switchCommentSourceMode('url')">
+                            <span>🔗 إدخال رابط منشور مباشر (URL)</span>
+                        </button>
+                        <button type="button" class="source-chip" id="chip-src-my-posts" onclick="switchCommentSourceMode('my-posts')">
+                            <span>📌 منشورات حسابك المنشورة (تجربة 1-Click)</span>
+                        </button>
+                        <button type="button" class="source-chip" id="chip-src-radar" onclick="switchCommentSourceMode('radar')">
+                            <span>🔥 من موضوعات القطاع اليوم (FinTech / PropTech)</span>
+                        </button>
+                    </div>
+
+                    <!-- Input Row -->
+                    <div class="target-input-row" id="target-input-row">
+                        <div class="target-input-wrapper">
+                            <span class="input-icon">🔗</span>
+                            <input type="text" id="target-post-url-input" class="input-text" placeholder="ضع رابط المنشور على LinkedIn (مثال: https://www.linkedin.com/posts/... أو /feed/update/...)" dir="ltr" oninput="onTargetUrlChanged()">
+                        </div>
+                        <button class="btn btn-secondary" type="button" onclick="pasteFromClipboard()" title="لصق الرابط من الحافظة">
+                            <span>📋 لصق</span>
+                        </button>
+                    </div>
+
+                    <!-- Quick Selector: User's Recent Posts (Loaded dynamically) -->
+                    <div class="user-posts-quick-list" id="user-posts-quick-list" style="display: none;">
+                        <div class="quick-list-header">
+                            <span>اختر أحد منشورات حسابك لتجربة التعليق المباشر عليه فوراً:</span>
+                            <button type="button" class="btn-refresh-sm" onclick="loadRealLinkedInPosts()">🔄 تحديث</button>
+                        </div>
+                        <div class="user-posts-chips-grid" id="user-posts-chips-grid">
+                            <div class="empty-loading">جاري فحص منشورات حسابك المنشورة...</div>
+                        </div>
+                    </div>
+
+                    <!-- Verified Target Post Preview Card (Always visible once post is selected or typed) -->
+                    <div class="verified-post-card" id="verified-post-card" style="display: none;">
+                        <div class="verified-card-header">
+                            <div class="verified-status-group">
+                                <span class="verified-badge-icon" id="verified-icon">✅</span>
+                                <div>
+                                    <span class="verified-type-label" id="verified-type-label">منشور رسمي على LinkedIn</span>
+                                    <h4 class="verified-post-title" id="verified-post-title">عنوان المنشور</h4>
+                                </div>
+                            </div>
+                            <span class="target-urn-code" id="verified-post-urn">urn:li:activity:...</span>
+                        </div>
+
+                        <!-- Direct Verified Post Link Buttons -->
+                        <div class="verified-actions-row">
+                            <!-- Direct LinkedIn Post Link: Opens the exact post, never a search! -->
+                            <a href="#" target="_blank" class="btn-verified-link btn-verified-linkedin" id="btn-open-direct-linkedin">
+                                <span>🔗 فتح هذا المنشور مباشرة على LinkedIn ↗️</span>
+                            </a>
+                            <!-- External Source Link if applicable -->
+                            <a href="#" target="_blank" class="btn-verified-link btn-verified-source" id="btn-open-article-source" style="display: none;">
+                                <span>📰 فتح المقال في المصدر الأصلي ↗️</span>
+                            </a>
+                            <!-- Keyword Search Link if applicable -->
+                            <a href="#" target="_blank" class="btn-verified-link btn-verified-search" id="btn-open-topic-search" style="display: none;">
+                                <span>🔍 استعراض نقاشات هذا الخبر على LinkedIn ↗️</span>
+                            </a>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- Step 2: Comment Composer (Manual vs AI) -->
+                <div class="comment-step-box">
+                    <div class="step-badge-label">
+                        <span class="step-num">2</span>
+                        <span class="step-label-text">صياغة نص التعليق (Manual or AI Persona)</span>
+                    </div>
+
+                    <!-- Method Switcher: Manual vs AI -->
+                    <div class="composer-method-bar">
+                        <label class="method-option active" id="opt-method-manual">
+                            <input type="radio" name="comment_method" value="manual" checked onchange="switchComposerMethod('manual')">
+                            <div class="method-content">
+                                <span class="method-title">✍️ كتابة تعليق مخصص من عندي (Manual)</span>
+                                <span class="method-desc">اكتب تعليقك وصوتك الخاص بالعربية أو الإنجليزية مباشرة</span>
+                            </div>
+                        </label>
+
+                        <label class="method-option" id="opt-method-ai">
+                            <input type="radio" name="comment_method" value="ai" onchange="switchComposerMethod('ai')">
+                            <div class="method-content">
+                                <span class="method-title">🤖 توليد تعليق تنفيذي ذكي (CTO Persona)</span>
+                                <span class="method-desc">صياغة احترافية بالإنجليزية خالية من كليشيهات الـ AI باسم Mohamed Elbaloty</span>
+                            </div>
+                        </label>
+                    </div>
+
+                    <!-- AI Trigger Action Row (Visible in AI mode or as helper) -->
+                    <div class="ai-trigger-row" id="ai-trigger-row" style="display: none;">
+                        <button class="btn btn-secondary btn-glow" type="button" id="btn-generate-ai-comment" onclick="generateAiCommentDraft()">
+                            <span class="btn-icon">⚡</span>
+                            <span class="btn-text">توليد تعليق تنفيذي ذكي بالذكاء الاصطناعي الآن</span>
+                        </button>
+                        <span class="ai-hint">يحلل أبعاد الخبر من منظور هندسي وتجاري (70% Business / 30% Tech)</span>
+                    </div>
+
+                    <!-- Loading Indicator for AI Generation -->
+                    <div class="comment-loading-box" id="comment-loading-box" style="display: none;">
+                        <div class="spinner"></div>
+                        <span class="loading-text" id="comment-loading-text">جاري تحليل المنشور وصياغة تعليق تنفيذي استثنائي (Executive CTO Perspective)...</span>
+                    </div>
+
+                    <!-- Comment Textarea Box -->
+                    <div class="comment-editor-wrapper">
+                        <div class="editor-toolbar">
+                            <span class="editor-label" id="editor-field-label">✍️ نص التعليق المطلوب إرساله:</span>
+                            <div class="editor-tags">
+                                <span class="badge-pill">👤 Mohamed Elbaloty (CTO @ Sahalat)</span>
+                                <span class="badge-pill pill-blue" id="editor-lang-badge">🌐 يدعم العربية والإنجليزية</span>
+                                <span class="badge-pill pill-green">🛡️ Anti-AI Persona</span>
+                            </div>
+                        </div>
+
+                        <textarea id="comment-body-textarea" class="comment-textarea" rows="5" placeholder="اكتب تعليقك هنا مباشرة أو اضغط زر التوليد الذكي بالذكاء الاصطناعي..." oninput="updateCommentCounters()"></textarea>
+
+                        <div class="editor-footer">
+                            <div class="editor-counters">
+                                <span>عدد الكلمات: <strong id="counter-words">0</strong></span>
+                                <span>•</span>
+                                <span>عدد الحروف: <strong id="counter-chars">0</strong></span>
+                            </div>
+                            <div class="quick-tags-helpers">
+                                <span class="tag-helper-label">عبارات سريعة:</span>
+                                <button type="button" class="btn-tag-chip" onclick="insertSnippet('Vision 2030')">Vision 2030</button>
+                                <button type="button" class="btn-tag-chip" onclick="insertSnippet('FinTech Saudi')">FinTech Saudi</button>
+                                <button type="button" class="btn-tag-chip" onclick="insertSnippet('PropTech')">PropTech</button>
+                                <button type="button" class="btn-tag-chip" onclick="insertSnippet('SAMA Open Banking')">SAMA</button>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- Step 3: Publish Comment Action -->
+                <div class="comment-step-box">
+                    <div class="step-badge-label">
+                        <span class="step-num">3</span>
+                        <span class="step-label-text">إرسال ونشر التعليق على LinkedIn فوراً</span>
+                    </div>
+
+                    <div class="publish-action-bar">
+                        <button class="btn btn-primary btn-glow btn-lg" id="btn-execute-comment" onclick="executePublishComment()">
+                            <span class="btn-icon">💬</span>
+                            <span class="btn-text">علق الآن على المنشور في LinkedIn</span>
+                        </button>
+                        <button class="btn btn-secondary" type="button" onclick="clearCommentComposer()">
+                            <span>🗑️ مسح وإعادة تعيين</span>
+                        </button>
+                    </div>
+
+                    <!-- Live Comment Execution Status / Alert -->
+                    <div class="comment-alert-box" id="comment-alert-box" style="display: none;"></div>
+                </div>
+
+                <!-- Step 4: Live Comments Audit Trail (History) -->
+                <div class="comment-history-section">
+                    <div class="history-section-header">
+                        <div class="section-title-group">
+                            <span class="section-icon">📜</span>
+                            <h4>سجل التعليقات المنفذة على LinkedIn (Live Audit Trail)</h4>
+                        </div>
+                        <button type="button" class="btn-refresh-sm" onclick="loadCommentSettingsAndHistory()">🔄 تحديث السجل</button>
+                    </div>
+
+                    <div class="comments-history-table-wrapper" id="comments-history-table-wrapper">
+                        <div class="empty-state">لم يتم تنفيذ أي تعليقات يدوية بعد. جرب إرسال أول تعليق أعلاه!</div>
+                    </div>
+                </div>
+            </section>
+        </div>
+
+        <!-- ================================================================= -->
+        <!-- TAB 3: SECTOR RADAR & TOPICS                                      -->
+        <!-- ================================================================= -->
+        <div class="tab-pane" id="tab-radar">
+            <section class="sector-radar-card glass-card">
+                <div class="card-header">
+                    <div class="card-title-group">
+                        <span class="card-icon icon-cyan">📰</span>
+                        <div>
+                            <h3 class="card-title">رادار أخبار ونقاشات القطاعات التقنية اليوم في المملكة والخليج</h3>
+                            <p class="card-desc">أحدث المستجدات المصفاة بعناية فائقة من المصادر المتخصصة (FinTech, PropTech, AI, SAMA)</p>
+                        </div>
+                    </div>
+                    <button class="btn-refresh-today" id="btn-refresh-radar" onclick="loadSectorRadarTopics(true)">
+                        <span class="refresh-icon">🔄</span>
+                        <span>تحديث الخلاصات حياً</span>
+                    </button>
+                </div>
+
+                <!-- Sector Filters & Search Bar -->
+                <div class="radar-controls-bar">
+                    <div class="sector-filter-chips">
+                        <button type="button" class="sector-chip active" data-sector="all" onclick="filterRadarSector('all')">
+                            🌐 جميع القطاعات
+                        </button>
+                        <button type="button" class="sector-chip" data-sector="fintech" onclick="filterRadarSector('fintech')">
+                            💳 التقنية المالية FinTech
+                        </button>
+                        <button type="button" class="sector-chip" data-sector="proptech" onclick="filterRadarSector('proptech')">
+                            🏢 التقنية العقارية PropTech
+                        </button>
+                        <button type="button" class="sector-chip" data-sector="ai" onclick="filterRadarSector('ai')">
+                            🤖 الذكاء الاصطناعي AI
+                        </button>
+                        <button type="button" class="sector-chip" data-sector="sama" onclick="filterRadarSector('sama')">
+                            🏛️ تشريعات SAMA والبنك المركزي
+                        </button>
+                    </div>
+
+                    <div class="radar-search-wrapper">
+                        <span class="search-icon">🔍</span>
+                        <input type="text" id="radar-search-input" class="search-input" placeholder="ابحث في الأخبار بالعنوان أو الكلمات المفتاحية..." oninput="onRadarSearchInput()">
+                    </div>
+                </div>
+
+                <!-- Topics Grid -->
+                <div class="radar-topics-grid" id="radar-topics-grid">
+                    <div class="empty-loading">جاري استرجاع مستجدات القطاعات اليوم...</div>
+                </div>
+            </section>
+        </div>
+
+        <!-- ================================================================= -->
+        <!-- TAB 4: SCHEDULER & SECURITY SETTINGS                              -->
+        <!-- ================================================================= -->
+        <div class="tab-pane" id="tab-settings">
+            <div class="dashboard-grid">
+                <!-- Left: Scheduling Times -->
+                <div class="grid-column">
+                    <div class="card glass-card">
+                        <div class="card-header">
+                            <div class="card-title-group">
+                                <span class="card-icon icon-purple">⏱️</span>
+                                <div>
+                                    <h3 class="card-title">مواعيد النشر المجدولة (Growth Slots)</h3>
+                                    <p class="card-desc">النشر في ساعات الذروة يضمن أعلى وصول طبيعي للمتابعين والمهندسين</p>
+                                </div>
+                            </div>
+                            <div class="switch-container">
+                                <label class="toggle-switch" title="تفعيل أو تعطيل الجدولة التلقائية">
+                                    <input type="checkbox" id="scheduler-toggle" {{ 'checked' if settings.enabled else '' }} onchange="toggleScheduler(this)">
+                                    <span class="slider"></span>
+                                </label>
+                            </div>
+                        </div>
+
+                        <!-- Strategic Preset Buttons -->
+                        <div class="strategy-presets">
+                            <div class="preset-pill active" onclick="applyGrowthStrategy()">
+                                <span class="preset-name">🏆 استراتيجية النمو الثلاثية</span>
+                                <span class="preset-times">08:45 • 13:15 • 18:45</span>
+                            </div>
+                        </div>
+
+                        <!-- Active Time Slots Chips -->
+                        <div class="time-slots-container" id="time-slots-container">
+                            {% for t in settings.times %}
+                            <div class="time-chip" data-time="{{ t }}">
+                                <span class="time-value">{{ t }}</span>
+                                <button class="chip-remove" onclick="removeTimeSlot('{{ t }}')">×</button>
+                            </div>
+                            {% endfor %}
+                        </div>
+
+                        <!-- Add New Slot Form -->
+                        <div class="add-slot-row">
+                            <input type="time" id="new-slot-input" class="input-time" value="09:00">
+                            <button class="btn btn-secondary" onclick="addTimeSlot()">
+                                <span>+ إضافة موعد نشر</span>
+                            </button>
+                        </div>
+
+                        <div class="schedule-summary-box">
+                            <div class="summary-item">
+                                <span class="label">الموعد القادم للنشر:</span>
+                                <span class="value" id="next-run-display">جاري الحساب...</span>
+                            </div>
+                            <div class="summary-item">
+                                <span class="label">آخر منشور آلي:</span>
+                                <span class="value" id="last-run-display">{{ settings.last_run or 'لم يتم النشر بعد' }}</span>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- Right: LinkedIn Token & Account Safety -->
+                <div class="grid-column">
+                    <!-- Access Token Config Card -->
+                    <div class="card glass-card">
+                        <div class="card-header">
+                            <div class="card-title-group">
+                                <span class="card-icon icon-blue">🔑</span>
+                                <div>
+                                    <h3 class="card-title">ربط حساب LinkedIn (OAuth Access Token)</h3>
+                                    <p class="card-desc">يتم الحفظ بشكل دائم في ملف <code>.env</code> لحماية الإعدادات عند إعادة التشغيل</p>
+                                </div>
+                            </div>
+                        </div>
+
+                        <div class="token-form-wrapper">
+                            <p class="token-help">أدخل الـ Access Token الرسمي الخاص بحسابك من بوابة LinkedIn Developers. التوكن ينتهي بعد حوالي 60 يوماً، وبعدها يتوقف النشر حتى تلصق توكناً جديداً.</p>
+                            <div id="linkedin-token-expired-note" class="token-result-alert error" style="display: {{ 'block' if linkedin_token_expired else 'none' }};">
+                                توكن LinkedIn منتهي الصلاحية. انسخ Access Token جديداً من LinkedIn Developers ثم اضغط حفظ. النشر على LinkedIn متوقف حتى يتم التحديث.
+                            </div>
+                            <div class="token-input-row">
+                                <input type="password" id="linkedin-token-input" class="input-text" placeholder="AQV_... (OAuth 2.0 Access Token)" dir="ltr">
+                                <button type="button" class="btn-toggle-visibility" onclick="toggleTokenVisibility()">👁️</button>
+                            </div>
+                            <div class="token-actions">
+                                <button class="btn btn-primary" onclick="saveLinkedInToken()">حفظ وتأكيد الاتصال الدائم</button>
+                            </div>
+                            <div class="token-result-alert" id="token-result-alert" style="display: none;"></div>
+                        </div>
+                    </div>
+
+                    <!-- Safety & Zero Ban Risk Card -->
+                    <div class="card glass-card">
+                        <div class="card-header">
+                            <div class="card-title-group">
+                                <span class="card-icon icon-emerald">🛡️</span>
+                                <div>
+                                    <h3 class="card-title">معايير أمان الحساب وضمان عدم الحظر</h3>
+                                    <p class="card-desc">متوافق 100% مع شروط استخدام LinkedIn وسياسات النشر الرسمية</p>
+                                </div>
+                            </div>
+                        </div>
+
+                        <div class="security-info-box">
+                            <div class="sec-item">
+                                <span class="sec-check">✓</span>
+                                <div class="sec-text">
+                                    <strong>Official LinkedIn REST API (Zero Ban):</strong>
+                                    <p>النشر والتعليق يتم عبر الـ API الرسمي المعتمد، مما يمنع نهائياً كشف أو حظر الآي بي.</p>
+                                </div>
+                            </div>
+                            <div class="sec-item">
+                                <span class="sec-check">✓</span>
+                                <div class="sec-text">
+                                    <strong>Frequency Capping & Spacing:</strong>
+                                    <p>سقف تعليقات مدروس (بين 3 إلى 5 يومياً كحد أقصى) لحماية موثوقية وجودة الحساب وتجنب السبام.</p>
+                                </div>
+                            </div>
+                            <div class="sec-item">
+                                <span class="sec-check">✓</span>
+                                <div class="sec-text">
+                                    <strong>Anti-AI Executive Persona:</strong>
+                                    <p>توليد تعليقات خالية من الكلمات المبتذلة للذكاء الاصطناعي وبأسلوب تنفيذي بشري أصيل.</p>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </div>
+
+        <!-- Floating Toast Notification Container -->
+        <div class="toast-container" id="toast-container"></div>
+
         <!-- Footer -->
         <footer class="app-footer">
-            <p>LinkedIn AI Organic Growth Hub • <span style="color:#00f2fe;font-weight:bold;">الإصدار v2.3 (المقال الكامل + شارة التوقيع الشخصي)</span> • مصمم للعمل المستمر 24/7 على Railway مع Gemini 3</p>
+            <p>
+                LinkedIn AI Growth Studio • <span class="footer-highlight">الإصدار v3.0 (التعليق المباشر + رادار القطاعات المفلتر)</span> • مهيأ للعمل المستمر 24/7 مع Gemini
+            </p>
         </footer>
     </div>
 

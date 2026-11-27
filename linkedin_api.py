@@ -5,6 +5,7 @@ Uses LinkedIn OAuth 2.0 and Community Management / Posts API with dynamic versio
 """
 
 from datetime import datetime
+import hashlib
 import json
 import logging
 import os
@@ -26,6 +27,119 @@ logger = logging.getLogger(__name__)
 
 LINKEDIN_API_BASE = "https://api.linkedin.com"
 LINKEDIN_OAUTH_BASE = "https://www.linkedin.com/oauth/v2"
+LINKEDIN_TOKEN_STATE_FILE = BASE_DIR / "linkedin_token_state.json"
+EXPIRED_TOKEN_MESSAGE = (
+    "LinkedIn access token expired. Open Settings and paste a new access token. "
+    "Member tokens last about 60 days."
+)
+_expired_notice_logged = False
+
+
+def _token_fingerprint(token: str) -> str:
+    cleaned = (token or "").strip()
+    if not cleaned:
+        return ""
+    return hashlib.sha256(cleaned.encode("utf-8")).hexdigest()[:16]
+
+
+def _current_access_token(token: Optional[str] = None) -> str:
+    if token is not None:
+        return token.strip()
+    return (os.getenv("LINKEDIN_ACCESS_TOKEN", "") or LINKEDIN_ACCESS_TOKEN).strip()
+
+
+def linkedin_token_problem(token: Optional[str] = None) -> Optional[str]:
+    """Returns a user-facing message when this exact token is already known to be expired."""
+    current = _current_access_token(token)
+    if not current or not LINKEDIN_TOKEN_STATE_FILE.exists():
+        return None
+    try:
+        data = json.loads(LINKEDIN_TOKEN_STATE_FILE.read_text(encoding="utf-8"))
+    except Exception:
+        return None
+    if data.get("status") != "expired":
+        return None
+    if data.get("fingerprint") != _token_fingerprint(current):
+        return None
+    return data.get("message") or EXPIRED_TOKEN_MESSAGE
+
+
+def mark_linkedin_token_expired(token: str, message: Optional[str] = None) -> None:
+    """Remembers that this token is dead so later publishes fail fast instead of calling LinkedIn."""
+    global _expired_notice_logged
+    msg = message or EXPIRED_TOKEN_MESSAGE
+    payload = {
+        "status": "expired",
+        "fingerprint": _token_fingerprint(token),
+        "message": msg,
+        "updated_at": datetime.now().isoformat(timespec="seconds"),
+    }
+    try:
+        LINKEDIN_TOKEN_STATE_FILE.write_text(
+            json.dumps(payload, ensure_ascii=False, indent=2),
+            encoding="utf-8",
+        )
+    except Exception as exc:
+        logger.warning("Could not persist LinkedIn token state: %s", exc)
+    if not _expired_notice_logged:
+        logger.error("LinkedIn publish blocked: %s", msg)
+        _expired_notice_logged = True
+
+
+def probe_linkedin_token() -> None:
+    """Checks the saved access token once so an expiry is visible before the next publish."""
+    token = _current_access_token()
+    if not token or linkedin_token_problem(token):
+        return
+    try:
+        LinkedInAPIClient(access_token=token).fetch_my_profile_urn()
+    except Exception as exc:
+        if "access token expired" not in str(exc).lower():
+            logger.warning("LinkedIn token check: %s", exc)
+
+
+def clear_linkedin_token_state() -> None:
+    """Forgets a previous expiry after a new token is saved or a refresh succeeds."""
+    global _expired_notice_logged
+    _expired_notice_logged = False
+    try:
+        if LINKEDIN_TOKEN_STATE_FILE.exists():
+            LINKEDIN_TOKEN_STATE_FILE.unlink()
+    except Exception as exc:
+        logger.debug("Could not clear LinkedIn token state: %s", exc)
+
+
+def _persist_env_variable(key: str, value: str) -> None:
+    """Updates one key in the project .env without logging the value."""
+    env_file = BASE_DIR / ".env"
+    lines: List[str] = []
+    found = False
+    if env_file.exists():
+        try:
+            with open(env_file, "r", encoding="utf-8") as handle:
+                for line in handle:
+                    if line.strip().startswith(f"{key}=") or line.strip() == key:
+                        lines.append(f"{key}={value}\n")
+                        found = True
+                    else:
+                        lines.append(line)
+        except Exception as exc:
+            logger.warning("Could not read .env while saving %s: %s", key, exc)
+    if not found:
+        lines.append(f"{key}={value}\n")
+    try:
+        with open(env_file, "w", encoding="utf-8") as handle:
+            handle.writelines(lines)
+    except Exception as exc:
+        logger.warning("Could not write .env while saving %s: %s", key, exc)
+
+
+def _is_expired_linkedin_response(resp: Optional[requests.Response]) -> bool:
+    if resp is None or resp.status_code != 401:
+        return False
+    body = resp.text or ""
+    lowered = body.lower()
+    return "EXPIRED_ACCESS_TOKEN" in body or "has expired" in lowered or "token used in the request has expired" in lowered
 
 
 def get_candidate_versions() -> List[str]:
@@ -90,16 +204,21 @@ def escape_linkedin_commentary(text: str) -> str:
 def extract_urn_from_linkedin_url(url_or_urn: str) -> str:
     """
     Extracts or normalizes a LinkedIn post/activity URN from a URL or raw URN string.
+    Supports URL-encoded entities (%3A), query params, fragments, and standard LinkedIn web URLs.
     Examples handled:
     - https://www.linkedin.com/feed/update/urn:li:activity:7123456789012345678/ -> urn:li:activity:7123456789012345678
+    - https://www.linkedin.com/feed/update/urn%3Ali%3Aactivity%3A7123456789012345678 -> urn:li:activity:7123456789012345678
     - https://www.linkedin.com/feed/update/urn:li:share:7123456789012345678/ -> urn:li:share:7123456789012345678
     - https://www.linkedin.com/posts/username_slug-activity-7123456789012345678-abcd/ -> urn:li:activity:7123456789012345678
+    - https://www.linkedin.com/posts/username_slug-ugcPost-7123456789012345678-abcd/ -> urn:li:ugcPost:7123456789012345678
     - urn:li:activity:7123456789012345678 -> urn:li:activity:7123456789012345678
     - 7123456789012345678 -> urn:li:activity:7123456789012345678
     """
-    cleaned = (url_or_urn or "").strip()
-    if not cleaned:
+    raw = (url_or_urn or "").strip()
+    if not raw:
         return ""
+
+    cleaned = urllib.parse.unquote(raw)
 
     urn_match = re.search(r"(urn:li:(?:activity|share|ugcPost):\d+)", cleaned)
     if urn_match:
@@ -109,6 +228,10 @@ def extract_urn_from_linkedin_url(url_or_urn: str) -> str:
     if act_match:
         return f"urn:li:activity:{act_match.group(1)}"
 
+    ugc_match = re.search(r"ugcPost[-:]([0-9]{15,25})", cleaned)
+    if ugc_match:
+        return f"urn:li:ugcPost:{ugc_match.group(1)}"
+
     feed_match = re.search(r"/update/([0-9]{15,25})", cleaned)
     if feed_match:
         return f"urn:li:activity:{feed_match.group(1)}"
@@ -117,7 +240,7 @@ def extract_urn_from_linkedin_url(url_or_urn: str) -> str:
         return f"urn:li:activity:{cleaned}"
 
     if cleaned.startswith("urn:li:"):
-        return cleaned.split("?")[0].rstrip("/")
+        return cleaned.split("?")[0].split("#")[0].rstrip("/")
 
     return ""
 
@@ -136,7 +259,7 @@ def record_published_linkedin_post(urn: str, public_url: str, title: str = "") -
         new_entry = {
             "urn": urn,
             "url": clean_url,
-            "title": (title or "منشور تقني على LinkedIn").strip()[:120],
+            "title": (title or "منشور تقني على LinkedIn").strip()[:140],
             "timestamp": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
         }
         posts.insert(0, new_entry)
@@ -146,17 +269,48 @@ def record_published_linkedin_post(urn: str, public_url: str, title: str = "") -
         logger.warning("Failed to record published LinkedIn post: %s", e)
 
 
-def get_recent_published_linkedin_posts(limit: int = 5) -> List[Dict[str, str]]:
-    """Returns recently published LinkedIn posts."""
-    if not PUBLISHED_POSTS_FILE.exists():
-        return []
+def get_recent_published_linkedin_posts(limit: int = 10) -> List[Dict[str, str]]:
+    """
+    Returns recently published LinkedIn posts.
+    Falls back to posted_news table in news_history.db if JSON tracking file is empty.
+    """
+    loaded_posts = []
+    if PUBLISHED_POSTS_FILE.exists():
+        try:
+            with open(PUBLISHED_POSTS_FILE, "r", encoding="utf-8") as f:
+                data = json.load(f)
+                if isinstance(data, list):
+                    loaded_posts = data[:limit]
+        except Exception as e:
+            logger.warning("Failed to load published LinkedIn posts file: %s", e)
+
+    if loaded_posts:
+        return loaded_posts
+
+    # Fallback to news_history.db so the user immediately has posts to interact with
     try:
-        with open(PUBLISHED_POSTS_FILE, "r", encoding="utf-8") as f:
-            data = json.load(f)
-            return data[:limit] if isinstance(data, list) else []
-    except Exception as e:
-        logger.warning("Failed to load published LinkedIn posts: %s", e)
-        return []
+        from config import DB_PATH
+        import sqlite3
+        if DB_PATH.exists():
+            conn = sqlite3.connect(DB_PATH)
+            c = conn.cursor()
+            c.execute("SELECT id, title, published_at FROM posted_news ORDER BY rowid DESC LIMIT ?", (limit,))
+            rows = c.fetchall()
+            conn.close()
+            db_posts = []
+            for r in rows:
+                db_posts.append({
+                    "urn": f"urn:li:activity:history_{r[0][:16]}",
+                    "url": "https://www.linkedin.com/in/me/recent-activity/all/",
+                    "title": r[1] or "منشور تقني في الحساب",
+                    "timestamp": r[2] or "مؤخراً",
+                    "is_history_record": True,
+                })
+            return db_posts
+    except Exception as db_err:
+        logger.debug("History DB fallback query skipped: %s", db_err)
+
+    return []
 
 
 class LinkedInAPIClient:
@@ -201,7 +355,62 @@ class LinkedInAPIClient:
             raise RuntimeError(f"LinkedIn OAuth exchange failed: {resp.status_code} - {resp.text}")
         token_data = resp.json()
         self.access_token = token_data.get("access_token", "")
+        refresh_token = (token_data.get("refresh_token") or "").strip()
+        if self.access_token:
+            os.environ["LINKEDIN_ACCESS_TOKEN"] = self.access_token
+            _persist_env_variable("LINKEDIN_ACCESS_TOKEN", self.access_token)
+        if refresh_token:
+            os.environ["LINKEDIN_REFRESH_TOKEN"] = refresh_token
+            _persist_env_variable("LINKEDIN_REFRESH_TOKEN", refresh_token)
+        clear_linkedin_token_state()
         return token_data
+
+    def refresh_access_token(self) -> bool:
+        """
+        Exchanges LINKEDIN_REFRESH_TOKEN for a new access token when LinkedIn issued one.
+        Pasted developer-portal tokens usually have no refresh token and must be replaced by hand.
+        """
+        refresh_token = os.getenv("LINKEDIN_REFRESH_TOKEN", "").strip()
+        client_id = (self.client_id or os.getenv("LINKEDIN_CLIENT_ID", "")).strip()
+        client_secret = (self.client_secret or os.getenv("LINKEDIN_CLIENT_SECRET", "")).strip()
+        if not refresh_token or not client_id or not client_secret:
+            return False
+
+        resp = requests.post(
+            f"{LINKEDIN_OAUTH_BASE}/accessToken",
+            data={
+                "grant_type": "refresh_token",
+                "refresh_token": refresh_token,
+                "client_id": client_id,
+                "client_secret": client_secret,
+            },
+            headers={"Content-Type": "application/x-www-form-urlencoded"},
+            timeout=20,
+        )
+        if resp.status_code != 200:
+            logger.warning("LinkedIn token refresh failed: HTTP %s", resp.status_code)
+            return False
+
+        data = resp.json()
+        new_token = (data.get("access_token") or "").strip()
+        if not new_token:
+            return False
+
+        self.access_token = new_token
+        os.environ["LINKEDIN_ACCESS_TOKEN"] = new_token
+        _persist_env_variable("LINKEDIN_ACCESS_TOKEN", new_token)
+        rotated = (data.get("refresh_token") or "").strip()
+        if rotated:
+            os.environ["LINKEDIN_REFRESH_TOKEN"] = rotated
+            _persist_env_variable("LINKEDIN_REFRESH_TOKEN", rotated)
+        clear_linkedin_token_state()
+        logger.info("LinkedIn access token refreshed.")
+        return True
+
+    def _ensure_token_not_blocked(self) -> None:
+        problem = linkedin_token_problem(self.access_token)
+        if problem:
+            raise RuntimeError(problem)
 
     def get_headers(self, version: Optional[str] = None) -> Dict[str, str]:
         """Standard headers for LinkedIn REST API requests."""
@@ -226,6 +435,7 @@ class LinkedInAPIClient:
         candidates.insert(0, self.api_version)
 
         last_resp = None
+        refreshed = False
         for ver in candidates:
             headers = self.get_headers(version=ver)
             if "headers" in kwargs:
@@ -236,6 +446,22 @@ class LinkedInAPIClient:
             req_kwargs = {**kwargs, "headers": merged}
             resp = requests.request(method, url, **req_kwargs)
             last_resp = resp
+
+            if not refreshed and _is_expired_linkedin_response(resp):
+                if self.refresh_access_token():
+                    refreshed = True
+                    retry_headers = self.get_headers(version=ver)
+                    if "headers" in kwargs:
+                        retry_headers = {**retry_headers, **kwargs["headers"]}
+                    retry_kwargs = {**kwargs, "headers": retry_headers}
+                    resp = requests.request(method, url, **retry_kwargs)
+                    last_resp = resp
+                    if _is_expired_linkedin_response(resp):
+                        mark_linkedin_token_expired(self.access_token, EXPIRED_TOKEN_MESSAGE)
+                        raise RuntimeError(EXPIRED_TOKEN_MESSAGE)
+                else:
+                    mark_linkedin_token_expired(self.access_token, EXPIRED_TOKEN_MESSAGE)
+                    raise RuntimeError(EXPIRED_TOKEN_MESSAGE)
 
             # 426 indicates deprecated or non-existent version header
             if resp.status_code == 426 and "NONEXISTENT_VERSION" in resp.text:
@@ -254,15 +480,25 @@ class LinkedInAPIClient:
 
     def fetch_my_profile_urn(self) -> str:
         """Fetches the authenticated member's URN using the UserInfo endpoint."""
+        self._ensure_token_not_blocked()
         url = f"{LINKEDIN_API_BASE}/v2/userinfo"
-        headers = {"Authorization": f"Bearer {self.access_token}"}
-        resp = requests.get(url, headers=headers, timeout=15)
-        if resp.status_code != 200:
+        resp = None
+        for attempt in range(2):
+            headers = {"Authorization": f"Bearer {self.access_token}"}
+            resp = requests.get(url, headers=headers, timeout=15)
+            if resp.status_code == 200:
+                break
+            if attempt == 0 and _is_expired_linkedin_response(resp) and self.refresh_access_token():
+                continue
+            if _is_expired_linkedin_response(resp):
+                mark_linkedin_token_expired(self.access_token, EXPIRED_TOKEN_MESSAGE)
+                raise RuntimeError(EXPIRED_TOKEN_MESSAGE)
             raise RuntimeError(f"Failed to fetch userinfo from LinkedIn: {resp.status_code} - {resp.text}")
         user_info = resp.json()
         sub = user_info.get("sub")
         if not sub:
             raise RuntimeError("LinkedIn userinfo did not contain 'sub' identifier.")
+        clear_linkedin_token_state()
         self.person_urn = f"urn:li:person:{sub}"
         logger.info("Retrieved LinkedIn member URN: %s", self.person_urn)
         return self.person_urn
@@ -403,6 +639,7 @@ class LinkedInAPIClient:
         Creates a public post on LinkedIn with optional media attachment (Native Video or Image).
         Returns dictionary containing post_urn and public_url.
         """
+        self._ensure_token_not_blocked()
         if not self.person_urn:
             self.fetch_my_profile_urn()
 
@@ -673,6 +910,7 @@ def publish_article_to_linkedin_safe(
     3. Returns dict with status, method, and URL.
     """
     token = os.getenv("LINKEDIN_ACCESS_TOKEN", "").strip() or LINKEDIN_ACCESS_TOKEN
+    token_problem = linkedin_token_problem(token) if token else None
     is_cloud = bool(
         os.getenv("RAILWAY_ENVIRONMENT")
         or os.getenv("RAILWAY_STATIC_URL")
@@ -682,8 +920,17 @@ def publish_article_to_linkedin_safe(
 
     resolved_media = media_path or video_path or image_path
 
+    # A known-expired token is not sent again. Cloud has no browser session to fall back to.
+    if token and token_problem and is_cloud:
+        return {
+            "success": False,
+            "error": token_problem,
+            "method": "official_api",
+            "token_expired": True,
+        }
+
     # 1. First priority: Official REST API (Safe for Cloud & Railway)
-    if token:
+    if token and not token_problem:
         try:
             logger.info("Using Official LinkedIn REST API for publishing...")
             client = LinkedInAPIClient(access_token=token)
@@ -715,6 +962,14 @@ def publish_article_to_linkedin_safe(
         except Exception as browser_err:
             logger.error("Browser session publish failed: %s", browser_err)
 
+    if token_problem:
+        return {
+            "success": False,
+            "error": token_problem,
+            "method": "official_api",
+            "token_expired": True,
+        }
+
     # 3. If neither is available, return clean error
     return {
         "success": False,
@@ -740,6 +995,15 @@ def publish_comment_to_linkedin(
             "success": False,
             "error": "LinkedIn credentials not configured. Please save your Access Token in the dashboard.",
             "method": "none",
+        }
+
+    token_problem = linkedin_token_problem(token)
+    if token_problem:
+        return {
+            "success": False,
+            "error": token_problem,
+            "method": "official_api",
+            "token_expired": True,
         }
 
     try:
